@@ -26,7 +26,7 @@ for stress in $STRESSES; do
     if metrics="$(run_one_condition "$stress" "$run_id")"; then
       echo "measured,false,${N_RUNS},${SEED},${PLATFORM},${TREATMENT},${stress},${run_id},${metrics},false," >> "$OUT"
     else
-      echo "measured,false,${N_RUNS},${SEED},${PLATFORM},${TREATMENT},${stress},${run_id},,,,,,,,,,,true,run_failed" >> "$OUT"
+      echo "measured,false,${N_RUNS},${SEED},${PLATFORM},${TREATMENT},${stress},${run_id},,,,,,,,,,,,true,run_failed" >> "$OUT"
     fi
   done
 done
