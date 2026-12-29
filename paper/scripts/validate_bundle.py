@@ -79,6 +79,8 @@ def validate(path, schema):
     rows = load(path)
     if not rows:
         return ["empty file (header only)"], []
+    if any(None in r or any(v is None for v in r.values()) for r in rows):
+        return ["CSV row width differs from header"], []
     have = {norm(c) for c in rows[0].keys()}
     missing = schema["required"] - have
     if missing:
@@ -99,7 +101,8 @@ def validate(path, schema):
     if measured != len(rows):
         notes.append(f"{len(rows)-measured} rows are not data_status=measured")
     bad_status = [get(r, "run_status") for r in rows
-                  if str(get(r, "run_status") or "").lower()
+                  if ("run_status" in have or "run_status" in schema["required"])
+                  and str(get(r, "run_status") or "").lower()
                   not in {"completed", "failed", "censored"}]
     if bad_status:
         problems.append(f"{len(bad_status)} rows have an invalid run_status")
@@ -110,27 +113,35 @@ def validate(path, schema):
     for r in rows:
         key = tuple(get(r, k) for k in schema["condition"])
         rid = get(r, "run_id")
-        if rid not in (None, ""):
-            try:
-                cond_runs[key].add(int(float(rid)))
-            except ValueError:
-                pass
+        ids = cond_runs[key]
+        try:
+            value = int(rid)
+            if value < 1:
+                raise ValueError
+        except (ValueError, TypeError):
+            problems.append(f"condition {key}: invalid run_id {rid!r}")
+        else:
+            if value in ids:
+                problems.append(f"condition {key}: duplicate run_id {value}")
+            ids.add(value)
         n = get(r, "n_runs")
-        if n not in (None, ""):
+        if n not in (None, "") or "n_runs" in schema["required"]:
             try:
-                cond_n[key] = int(float(n))
-            except ValueError:
-                pass
-    for key, ids in sorted(cond_runs.items()):
+                value = int(n)
+                if value < 1:
+                    raise ValueError
+            except (ValueError, TypeError):
+                problems.append(f"condition {key}: invalid n_runs {n!r}")
+            else:
+                if key in cond_n and cond_n[key] != value:
+                    problems.append(f"condition {key}: inconsistent n_runs")
+                cond_n[key] = value
+    for key, ids in cond_runs.items():
         n = cond_n.get(key, max(ids) if ids else 0)
-        expected = set(range(1, n + 1))
-        if ids != expected:
-            miss = sorted(expected - ids)[:5]
-            extra = sorted(ids - expected)[:5]
-            problems.append(
-                f"condition {key}: run_id coverage != 1..{n} "
-                f"(missing {miss}{'...' if len(miss)==5 else ''}, "
-                f"extra {extra})")
+        # Positive, unique IDs cover a contiguous range iff their count and
+        # maximum match n. Avoid allocating a potentially enormous set.
+        if not ids or len(ids) != n or max(ids) != n:
+            problems.append(f"condition {key}: run_id coverage != 1..{n}")
     notes.append(f"{len(rows)} rows, {len(cond_runs)} conditions")
     return problems, notes
 

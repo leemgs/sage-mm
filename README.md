@@ -152,6 +152,7 @@ python3 paper/scripts/validate_bundle.py            # all known bundle files
 python3 paper/scripts/validate_bundle.py PATH.csv   # one file
 (cd paper/measured/evaluation-data && sha256sum -c checksums.sha256)
 python3 -m pytest -q paper/scripts/collect          # collector CSV-shape test
+python3 -m unittest discover -s paper/scripts -p 'test_validate_bundle.py' # synthetic validator tests
 ```
 
 ### Extension experiments
