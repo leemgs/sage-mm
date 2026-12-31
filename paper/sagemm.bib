@@ -7,10 +7,12 @@
 %%   * DumpKV  -> publisher DOI 10.14778/3717755.3717778 (PVLDB 18(4), 2024),
 %%               confirmed via the ACM Digital Library and vldb.org records;
 %%               its co-author names have also been corrected.
-%%   * AGC     -> a DISTINCT paper in IEEE Transactions on Computers, cited by
-%%               its stable IEEE Xplore record (article 11298441). Its IEEE DOI
-%%               could not be confirmed from a primary source at edit time, so
-%%               no DOI is asserted; take it from the linked Xplore page.
+%%   * AGC     -> a DISTINCT paper in IEEE Transactions on Computers,
+%%               vol. 75, no. 3, pp. 845--859, March 2026. DOI
+%%               10.1109/TC.2025.3642636 confirmed via Crossref and the IEEE
+%%               Xplore record (article 11298441); author names and volume/
+%%               issue/pages verified 2026-12-31 (see
+%%               docs/reference_audit_2026-12-31.md).
 %%   * Platinum-> USENIX ATC papers carry no publisher DOI; cited by the stable
 %%               USENIX presentation URL instead.
 %% Do NOT claim empirical superiority over an unported collector.
@@ -38,13 +40,16 @@
 }
 
 @article{agc2025,
-  author  = {Sun, Hui and Ding, Hao and Tong, Han and Cheng, Xiao and
-             Chai, Hua and Qin, Xiao},
+  author  = {Sun, Hui and Ding, Haisheng and Tong, Haoqiang and Cheng, Xiang and
+             Chai, Honggang and Qin, Xiao},
   title   = {{AGC}: An Adaptive Workload Burst-Aware Garbage Collection
              Mechanism for High-Performance {SSDs}},
   journal = {IEEE Transactions on Computers},
+  volume  = {75},
+  number  = {3},
+  pages   = {845--859},
   year    = {2026},
-  url     = {https://ieeexplore.ieee.org/document/11298441}
+  doi     = {10.1109/TC.2025.3642636}
 }
 
 @article{dumpkv2024,
@@ -155,7 +160,7 @@
 }
 
 @inproceedings{detlefs2004g1,
-  author    = {Detlefs, David and Flood, Christine and Heller, Steven and
+  author    = {Detlefs, David and Flood, Christine and Heller, Steve and
                Printezis, Tony},
   title     = {Garbage-first garbage collection},
   booktitle = {Proc. ACM ISMM},
@@ -368,7 +373,7 @@
   journal = {ACM Computing Surveys},
   volume  = {46},
   number  = {4},
-  pages   = {1--37},
+  pages   = {44:1--44:37},
   year    = {2014},
   doi     = {10.1145/2523813}
 }
@@ -390,10 +395,11 @@
 }
 
 @inproceedings{grzegorczyk2007islavista,
-  author    = {Grzegorczyk, Chris and Soman, Sunil and Wolski, Rich and
-               Krintz, Chandra},
+  author    = {Grzegorczyk, Chris and Soman, Sunil and Krintz, Chandra and
+               Wolski, Rich},
   title     = {Isla Vista heap sizing: Using feedback to avoid paging},
   booktitle = {Proc. IEEE/ACM CGO},
+  pages     = {325--340},
   year      = {2007},
   doi       = {10.1109/CGO.2007.20}
 }
