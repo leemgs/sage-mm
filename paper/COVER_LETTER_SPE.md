@@ -1,78 +1,42 @@
-# Cover Letter — Software: Practice and Experience
+# Cover Letter — Major Revision
 
-To: The Editor-in-Chief, *Software: Practice and Experience*
+**Manuscript ID:** 3924450
+**Title (revised):** SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices
+**Journal:** Software: Practice and Experience
+**Academic Editor:** Daniel Lemire
+**Revision deadline:** 2 April 2027
+**Date:** 2 January 2027
 
-Dear Editor,
+Dear Dr. Lemire,
 
-Please find enclosed my manuscript, **"SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on
-Memory-Constrained Devices,"** which I submit for consideration as a regular paper in
-*Software: Practice and Experience*.
+Thank you for your decision of 2 January 2027 requesting major revisions to manuscript 3924450, and to Reviewer 1 for a careful and constructive report. We are returning the revised manuscript within the revision period noted in your letter.
 
-## What the paper is about
+## Response to the editorial comment
 
-Memory-constrained embedded devices increasingly run managed (.NET/CoreCLR)
-application stacks inside a single, swapless process budget. Within that budget
-one application co-locates a garbage-collected heap, native interoperability
-buffers, and a working set of file-backed executable code pages. In practice
-these three layers are tuned in isolation, which is locally reasonable but
-globally fragile: enlarging the nursery lowers collection frequency but raises
-footprint; removing managed allocations shifts cost to native marshalling; and
-reclaiming clean code pages lowers residency but can reintroduce refault-driven
-latency spikes during rapid application switching.
+You recommended a more concise title. The title is now nine words (excluding the system name) instead of seventeen:
 
-SAGE-MM is a **cross-layer coordination design for managed runtimes**, not a new
-garbage collector. It separates a launch-time heap-configuration decision and a
-reviewed source-time interop decision from a single, deliberately narrow online
-controller that adjusts only one reclamation interval and one compaction gate,
-with dimensionless telemetry, hysteresis, a cooldown, a causal (prequential)
-update order, fail-closed handling of invalid telemetry, and an explicit
-non-learning threshold fallback.
+> **SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices**
 
-## Why it fits Software: Practice and Experience
+The new title is used on the manuscript title page, in the Wiley-class source, in the keywords, in this letter, and in the repository README.
 
-The work is squarely a systems-software contribution: it concerns the practical
-engineering of managed-runtime memory behavior (heap, interop, and OS page
-reclamation) on real software stacks, and it is evaluated by measurement rather
-than simulation. The implementation, the measurement pipeline, and the released
-per-run dataset make the results reproducible, which matches the journal's
-emphasis on practice and experience with real software systems.
+## Summary of revisions
 
-## Principal contributions and measured findings
+The revision answers the reviewer's writing, framing, and evaluation comments. Point-by-point responses are in the accompanying author response letter.
 
-- A cross-layer action boundary that distinguishes launch-time, source-time, and
-  online interventions, so that only the controller adapts at runtime.
-- An implementable controller with a causal (prequential) update order, bounded
-  actions, and fail-closed guards.
-- A measured ablation and policy comparison over the coordination ladder on a
-  representative embedded managed-runtime platform (a Tizen 10.0 image and its
-  .NET 8 / CoreCLR runtime on a Raspberry Pi 4 Model B), evaluated across its 32-
-  and 64-bit builds, with 30 independent runs per condition and 95% percentile
-  bootstrap confidence intervals. Under a favorable workload the fully
-  coordinated design lowers peak memory footprint by about 24% and GC tail pause
-  by 37–38% (set by the static layers) while the online controller recovers most
-  of the refault cost of static reclamation at roughly 1% controller CPU.
-- A robustness study across favorable, neutral, and adverse workload regimes
-  showing the design is fail-safe where no gain exists and only bounded-negative
-  where reclamation backfires, with an adverse-regime supervisor that detects the
-  bad regime within seconds and eliminates the observed out-of-memory events.
+- **Plain-language abstract and introduction.** The abstract was rewritten from scratch (249 words) and the Introduction was rewritten end to end. Both now say in ordinary terms what SAGE-MM is: a heap size fixed at launch, a programmer-reviewed source-level value-type conversion, and a small online controller that adjusts one reclamation interval and one compaction gate. Only the controller adapts at runtime. Technical detail (normalization, update rule, pseudocode, guards) is kept in the Design section, where the reviewer noted it belongs.
+- **Scope stated honestly.** The Introduction and Section 3 say explicitly that SAGE-MM is a coordination design with bounded online adaptation, not a fully adaptive controller for all three layers. Section 2.1 states four concrete differences that make a swapless, fixed-budget embedded device different from a server VM, and Section 3.1 states five design principles (P1--P5) stated independently of our platform, with an account of how they would be instantiated in a JVM/Android ART, Mono or Go setting and a falsifiable prediction.
+- **Direct performance presentations.** Table 3 gives absolute performance of the baseline (Stock) and the full design (Ridge-GIR) in all three workloads and both builds, with the measured difference and its 95% bootstrap CI. Table 4 (favorable) and Table 11 (adverse) give the direct absolute effect of each added mechanism along the measured ladder, Tables 8--10 give the absolute mean with CI for all seven configurations, and Section 5.3 states the measurement resolution at n = 30. On the favorable workload on ARM32, peak memory falls from 241.6 to 183.0 MiB (about 24%), GC p99 from 49.7 to 31.1 ms (about 37%), and input p99 from 98.6 to 81.0 ms, at 1.11% controller CPU; on ARM64 the reductions are 75.4 MiB (about 24%), 15.3 ms (about 38%), and 16.5 ms.
+- **Fault rate tied to latency.** New Section 6.4, Tables 5--6 and Figure 4 quantify what a page fault is worth in input tail latency: in the refault-dominated adverse regime one fault per second costs 0.41 ms of input p99 on ARM32 (0.27 ms on ARM64), the supervisor on/off contrast isolates 0.41 ms (0.24 ms) per fault/s, and the slope is indistinguishable from zero in the neutral regime. Across runs the correlation is weak (r = 0.08 pooled, r = 0.01 within a configuration), so latency is set by the configuration, not by run-to-run fault noise.
+- **Complexity priced in the same units.** The three policies use 0.51%, 0.70% and 1.11% controller CPU. The learned policy's gain over EWMA is small and build-dependent, so the non-learning threshold is recommended as the default inside the fixed safety envelope. In the adverse regime the supervisor halves controller CPU (2.2% to 0.9%) and removes the two observed out-of-memory events per platform.
+- **Limits declared, not filled in.** Following the reviewer's criticism of the incremental ablation, the text no longer makes component-attribution claims: the measured path is presented as a sequential configuration ladder that is not a factorial design. Appendix B lists all 16 cells of the 2^4 design over heap setting, interop conversion, reclamation and controller, marks the 5 measured cells and the 11 missing cells, and notes that completing them would require 1,980 additional runs. Section 8 states that the 11 missing cells, workloads drawn from real applications, and the remaining protocol parts (per-architecture heap sweeps, isolated interop benchmarks, multi-hour endurance) are not collected. Section 5.1 states that the three scripted workloads are not a survey of real applications. No measurement in this revision was estimated, simulated, or substituted for missing data.
 
 ## Reproducibility and integrity
 
-Every reported number is generated by a fail-closed pipeline directly from a
-per-run measurement bundle; the build refuses to mark itself submission-ready
-unless genuine measurements are supplied, and no estimated or predicted value is
-ever substituted for missing data. The full per-run dataset is publicly archived
-on Zenodo under DOI 10.5281/zenodo.22918517. I state explicitly which parts of
-the protocol (per-architecture heap sweeps, isolated interop benchmarks, and
-multi-hour endurance) are future work rather than reported results.
+Every reported number is regenerated by a fail-closed pipeline directly from the unchanged released 30-run measurement bundle (same CSV files and checksums), and the bundle is publicly archived on Zenodo under DOI 10.5281/zenodo.22918517. The build refuses to mark itself submission-ready unless genuine measurements are supplied.
 
 ## Declarations
 
-This manuscript is original, has not been published previously, and is not under
-consideration elsewhere. The single author has no competing financial or
-personal interests, and the work received no specific external funding. I suggest
-reviewers with expertise in managed-runtime garbage collection, operating-system
-page reclamation, and memory management for embedded/constrained systems.
+This manuscript is original, has not been published previously, and is not under consideration elsewhere. The single author has no competing financial or personal interests, and the work received no specific external funding.
 
 Thank you for your consideration.
 
@@ -81,3 +45,4 @@ Sincerely,
 Geunsik Lim
 Sungkyunkwan University, Suwon, Republic of Korea
 leemgs@g.skku.edu (corresponding author)
+ORCID: 0000-0003-1845-7132

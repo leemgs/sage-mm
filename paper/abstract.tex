@@ -1,22 +1,21 @@
 Memory-constrained embedded devices often run a managed runtime inside one
-fixed memory budget with no swap space. That budget covers three different
-things at once: a garbage-collected heap, buffers passed between managed and
-native code, and file-backed executable code pages. They are usually tuned
-separately, so a setting that helps one can hurt another. We present SAGE-MM, a
-design that coordinates them under one budget with three separated levers. A
-heap size is fixed at launch. A source-level change replaces certain small
-wrapper classes used for native calls with value types; a programmer reviews
-each change because it can alter program behavior. A small online controller
-then decides how often clean code pages are reclaimed and whether heap
-compaction is allowed. Only the controller adapts while the program runs. It
-uses simple normalized signals, hysteresis, a non-learning threshold as its
-default, safe handling of invalid measurements, and a supervisor that switches
-reclamation off when re-reading reclaimed pages makes latency worse. We
-evaluate on a Tizen~10.0 image with .NET~8 on a Raspberry~Pi~4 Model~B, in
-32- and 64-bit builds, under a $512$\,MiB limit with no swap and $30$ runs per
-condition. On a favorable workload, peak memory drops by about $24\%$ and GC
-tail pause by $37$--$38\%$ at about $1\%$ controller CPU; with nothing to
-reclaim, results stay within measurement noise; on a refault-dominated
-workload, the supervisor detects the regression within seconds and removes the
-observed out-of-memory events. We also quantify how much a change in page-fault
-rate is worth in input latency.
+fixed memory budget with no swap space. It holds a garbage-collected heap,
+buffers passed between managed and native code, and file-backed executable
+code pages. They are usually tuned separately, so a setting that helps one can
+hurt another. We present SAGE-MM, a design that coordinates them under one
+budget with three separated levers. A heap size is fixed at launch. A
+source-level change replaces small wrapper classes used for native calls with
+value types; a programmer reviews each change because it can alter program
+behavior. A small online controller decides how often clean code pages are
+reclaimed and whether heap compaction is allowed. Only the controller adapts
+while the program runs. It uses simple normalized signals, hysteresis, a
+non-learning threshold as its default, safe handling of invalid measurements,
+and a supervisor that switches reclamation off when re-reading reclaimed pages
+makes latency worse. We evaluate on a Tizen~10.0 image with .NET~8 on a
+Raspberry~Pi~4 Model~B, in 32- and 64-bit builds, under a $512$\,MiB limit
+with no swap and $30$ runs per condition. On a favorable workload, peak memory
+drops by about $24\%$ and GC tail pause by $37$--$38\%$ at about $1\%$
+controller CPU; with nothing to reclaim, results stay within measurement
+noise; on a refault-dominated workload, the supervisor detects the regression
+within seconds and removes the observed out-of-memory events. We also quantify
+how much a change in page-fault rate is worth in input latency.
