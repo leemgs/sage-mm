@@ -1,10 +1,15 @@
 # Cover Letter — Major Revision
 
 **Manuscript ID:** 3924450
+
 **Title (revised):** SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices
+
 **Journal:** Software: Practice and Experience
+
 **Academic Editor:** Daniel Lemire
+
 **Revision deadline:** 2 April 2027
+
 **Date:** 2 January 2027
 
 Dear Dr. Lemire,
