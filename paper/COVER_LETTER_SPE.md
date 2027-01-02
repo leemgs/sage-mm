@@ -4,9 +4,8 @@ To: The Editor-in-Chief, *Software: Practice and Experience*
 
 Dear Editor,
 
-Please find enclosed my manuscript, **"SAGE-MM: Cross-Layer Coordination of
-Managed Heap, Native Interop, and Page Reclamation for Managed Runtimes under
-Fixed Memory Budgets,"** which I submit for consideration as a regular paper in
+Please find enclosed my manuscript, **"SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on
+Memory-Constrained Devices,"** which I submit for consideration as a regular paper in
 *Software: Practice and Experience*.
 
 ## What the paper is about

@@ -10,85 +10,139 @@ No estimated or generated performance outcomes are substituted for missing data.
 \section{Introduction}
 \label{sec:intro}
 
-Memory-constrained embedded devices increasingly run managed
-application stacks on a small, swapless memory budget. A single application
-process simultaneously holds a managed heap serviced by a garbage collector
-(GC), native interoperability buffers crossing the managed/native boundary,
-and a working set of file-backed, executable code mappings. Each of these
-layers has a mature body of tuning techniques, but in production deployments
-they are almost always configured independently: the runtime is built with
-a fixed nursery size, application code is written without allocation
-review, and the operating system reclaims pages using generic global
-policy. Independent tuning is locally reasonable and globally fragile.
-Enlarging the nursery reduces collection frequency but raises resident
-footprint; removing managed allocations lowers GC pressure but shifts cost
-to native marshalling; aggressively reclaiming clean code pages lowers
-resident memory but can reintroduce page faults and interaction-latency
-spikes precisely when the user switches applications.
+Small embedded devices---televisions, set-top boxes, in-vehicle infotainment
+units, wearables---often run a managed runtime (.NET/CoreCLR, Java, or a
+similar environment) inside a single, fixed memory budget with no swap space.
+Within that one budget an application process holds three kinds of memory at
+once: a garbage-collected heap, buffers passed between managed and native
+code, and the file-backed executable code pages that stay in memory while the
+application runs. Each kind has well-known tuning techniques, but in production
+they are almost always configured separately. The heap is sized by a launch
+variable and left alone; interop code is written without an allocation review;
+and the operating system reclaims code pages with its generic global policy.
+Tuning each part in isolation is locally sensible and globally fragile. A
+larger nursery collects less often but occupies more memory; removing managed
+allocations shifts work to native marshalling; and reclaiming clean code pages
+frees memory but can bring back page faults and latency spikes at the worst
+moment---while the user is switching applications.
 
-On such devices these are not abstract concerns but direct determinants of
-user-facing behavior. Cost-driven hardware ships with tight DRAM budgets, yet
-interactive applications must stay responsive and must not be killed under
-memory pressure. A GC tail pause, a burst of refaults after code-page
-reclamation, or an out-of-memory (OOM) kill during application switching
-surfaces to the user as a stutter, a delayed launch, or a crash. Because the
-managed heap, interop buffers, and executable code pages share one swapless
-budget, an optimization that improves one layer in isolation can regress the
-behavior another layer governs---which makes cross-layer coordination a
-reliability and tail-latency requirement for memory-constrained managed
-runtimes, not merely a single-layer optimization.
+On a device with a tight DRAM budget these effects are not academic. A GC
+pause, a burst of refaults after code-page reclamation, or an out-of-memory
+(OOM) kill during application switching is what the user experiences as a
+stutter, a slow launch, or a crash. Because the managed heap, interop buffers,
+and executable code pages share one swapless budget, an optimization that
+improves one layer can worsen the behavior governed by another. Coordinating
+the three layers is therefore a reliability and tail-latency problem for
+memory-constrained managed runtimes, not only a single-layer optimization.
 
-The systems question we address is therefore \emph{not} whether larger
-nursery sizes, value types, \texttt{madvise}-based reclamation, or
-lightweight online predictors work in isolation. Each is established. The
-question is whether these mechanisms can be \emph{coordinated} under a
-single embedded-process memory budget without trading fewer collections
-for interop allocation, or lower resident memory for refault-induced
-interaction latency. This framing defines an integration and control study whose empirical
-claims are limited to the supplied device measurements.
+The question we study is not whether larger nurseries, value types,
+\texttt{madvise}-based reclamation, or light online predictors work on their
+own. Each of them is established. The question is whether these mechanisms can
+be \emph{coordinated} under one embedded-process budget without trading fewer
+collections for interop allocation, or lower resident memory for
+refault-induced latency.
 
-We deliberately separate the three interventions by \emph{lifecycle} and
-\emph{adaptivity} (Section~\ref{sec:boundary}). Heap sizing is a
-firmware/launch-time decision (a fixed \texttt{DOTNET\_GCgen0size} budget);
-value-type conversion is a reviewed source-and-recompile decision; only
-reclamation scheduling and compaction gating change online. Conflating them as ``three adaptive components''
-would misstate the design: the first two reduce the load presented to the
-controller, and only the third adapts at runtime. This paper makes four bounded
-contributions:
+We answer with SAGE-MM, but we describe it for what it is. SAGE-MM is
+\emph{not} a fully adaptive controller for all three layers. Two of its three
+levers are deliberately static. Heap sizing is a firmware or launch-time
+setting (the \texttt{DOTNET\_GCgen0size} nursery budget); it takes effect at
+process start and cannot be changed while an application runs. Value-type
+conversion is a source-code change that must be reviewed by a programmer
+because it can alter object identity, boxing, memory layout, and the native
+application binary interface (ABI)~\cite{xlang2018}. Only the third
+lever---how often and how eagerly the runtime reclaims clean, file-backed code
+pages, and whether heap compaction is allowed at that moment---adapts online.
+SAGE-MM's contribution is therefore a \emph{coordination contract} that states
+which decisions are irreversible and which are reversible, reduces the online
+decision to a small bounded action, guards it so that it fails safely, and
+measures what each lever actually buys on real hardware.
+
+This paper makes four contributions:
 \begin{enumerate}
-  \item It specifies a cross-layer action boundary: heap sizing is a
-  firmware/launch-time decision, value-type conversion is a reviewed source
-  decision, and only reclamation scheduling and compaction gating change
-  online (Section~\ref{sec:boundary}).
-  \item It provides an implementable controller definition with
-  dimensionless features and a pressure target, a causal update order, bounded
-  actions, hysteresis, cooldown, fail-closed telemetry handling, and an
-  explicit non-learning threshold fallback (Section~\ref{sec:design}).
-  \item It reports a measured ablation and policy comparison over the
-  coordination ladder (stock, heap, interop, reclamation, and the three online
-  policies) on one ARM platform in its 32- and 64-bit builds, with $30$
-  independent runs per condition and $95\%$ bootstrap confidence intervals,
-  characterizing the
-  sequential increments in footprint, GC tail, refault rate, and input latency
-  (Sections~\ref{sec:method}--\ref{sec:results}).
-  \item It measures robustness across three workload regimes---favorable,
-  neutral, and adverse---showing that the coordinated design helps where a gain
-  exists, stays within measurement noise where none does, and, when
-  reclamation backfires, exposes a regime that an adverse-regime supervisor
-  detects within seconds and contains toward the baseline
-  (Section~\ref{sec:results}).
+  \item It defines a cross-layer action boundary that separates launch-time,
+  source-time, and online decisions, and states why only the last may adapt at
+  runtime (Section~\ref{sec:boundary}). It also sets out five design
+  principles behind the boundary and how they transfer to other managed
+  runtimes under a fixed budget (Section~\ref{sec:principles}).
+  \item It specifies a controller that is small enough to reason about: one
+  reclamation interval and one compaction gate, dimensionless normalized
+  inputs, hysteresis, cooldown, a causal (predict-then-update) order,
+  fail-closed handling of invalid telemetry, a non-learning threshold default,
+  and a supervisor that switches reclamation off when refaulting makes latency
+  worse (Sections~\ref{sec:design}--\ref{sec:reclaim}).
+  \item It reports a measured evaluation on a Tizen~10.0 image with .NET~8
+  (CoreCLR) on a Raspberry~Pi~4 Model~B in its 32- and 64-bit builds, with
+  $30$ independent runs per condition and $95\%$ bootstrap confidence
+  intervals. Results are given as absolute performance for every measured
+  configuration (Tables~\ref{tab:ledger} and~\ref{tab:res-planning-hypothesis}--\ref{tab:res-regression}),
+  as the direct effect of each added lever along a single measured
+  configuration path (Tables~\ref{tab:ladder-favorable} and~\ref{tab:ladder-adverse}),
+  as a comparison of three online policies, and as behavior in favorable,
+  neutral, and adverse workloads (Section~\ref{sec:results}). The
+  configuration path is sequential, not a factorial ablation, and we say so
+  explicitly where it is used.
+  \item It connects the page-fault metric to the performance the user sees,
+  showing that the latency price of one fault per second is regime-specific:
+  about $0.2$--$0.4$~ms of input tail latency in the refault-dominated regime
+  and effectively zero in the neutral regime, while in the favorable regime
+  the higher fault rate is outweighed by the removal of GC work
+  (Section~\ref{sec:fault-latency}, Table~\ref{tab:fault-latency}).
 \end{enumerate}
 
-We make no claim that SAGE-MM is a new garbage collector, or that these
-measured platform profiles establish all embedded .NET deployments. Per-run
-provenance, an experiment manifest, and a fail-closed reporting pipeline keep
-every number traceable to its source; claims outside the measured platforms,
-runtime revision, and workload regimes are stated as hypotheses for future
-evaluation (Section~\ref{sec:threats}).
+Our claims are bounded by what was measured. The evaluation covers one SoC in
+two builds, three scripted workloads, and the seven configurations of the
+measured path; the full $2^{4}$ factorial over the four mechanisms, a wider
+workload set, and multi-hour endurance are specified as protocol and stated as
+future work (Section~\ref{sec:threats}). Every reported number is regenerated
+from the released per-run bundle by a fail-closed pipeline.
 
 %% =====================================================================
 \section{Background and Motivation}
 \label{sec:motivation}
+
+\subsection{Why a constrained embedded device changes the problem}
+\label{sec:why-embedded}
+
+Managing competing pools of memory is an old problem, and general-purpose
+systems have mature answers for it: swap absorbs cold pages, server garbage
+collectors adapt heap size from pause statistics, and research collectors
+couple collection to page residency inside a virtual machine that the operator
+controls. Our setting differs in four concrete ways, and each one changes which
+of those answers is usable.
+
+\emph{One swapless budget.} The process runs under a single cgroup limit with
+swap disabled. A page that was reclaimed and is needed again must be read back
+from storage into the same budget, and that read sits directly on the path to
+the next frame the user sees. Nothing hides a refault.
+
+\emph{A runtime we cannot replace.} The collector and runtime are part of the
+vendor firmware image (.NET~8 CoreCLR~8.0.11 here). Research collectors that
+require a different runtime integration cannot be ported to it, and the
+collector's own tuning surface is essentially one launch-time nursery budget.
+What remains controllable is the runtime host around the collector and the
+operating system's treatment of the process's file-backed code pages.
+
+\emph{Code pages are part of the working set.} The executable pages of the
+runtime and of the application are file-backed mappings in the same cgroup
+budget as the heap and the interop buffers. Reclaiming them is a legitimate
+way to lower resident memory, but the cost falls on the next instruction fetch
+of the next application.
+
+\emph{Cost-driven hardware.} DRAM is small and storage is slow relative to it,
+so the trade between resident memory and refault latency is sharp, and a pause
+or a refault burst is visible at interactive time scales.
+
+For these reasons, mechanisms established for server virtual machines---for
+example bookmarking collection, feedback-driven heap sizing, or VM-aware
+collector support~\cite{hertz2005paging,grzegorczyk2007islavista,yang2006cramm}---do
+not carry over unchanged: they assume a collector the operator can replace and
+a pager with swap. What carries over is the idea of coordinating the layers;
+the coordination contract, its action boundaries, and its safety guards have to
+be rebuilt for a fixed runtime inside one swapless budget. Section~\ref{sec:principles}
+states the resulting principles and how they apply to another runtime.
+
+\subsection{Recorded environment and measured tensions}
+\label{sec:tensions}
 
 The deployment environment is recorded from each device rather than inferred
 from a marketing label: the platform manifest identifies physical and cgroup
@@ -100,11 +154,10 @@ inventory. Three cross-layer tensions motivate coordination and are all
 \emph{measured}, not assumed: a larger nursery trades collection frequency
 against resident footprint; value-type interop conversion removes managed
 allocation but shifts cost to native application binary interface (ABI) handling
-and is not transparent to
-existing binaries; and \texttt{madvise(MADV\_DONTNEED)} on clean code pages
-lowers residency but can force refaults on immediate hot-code reuse during rapid
-application switching. Both improved and regressed measurements are retained
-(Section~\ref{sec:results}).
+and is not transparent to existing binaries; and \texttt{madvise(MADV\_DONTNEED)}
+on clean code pages lowers residency but can force refaults on immediate
+hot-code reuse during rapid application switching. Both improved and regressed
+measurements are retained (Section~\ref{sec:results}).
 
 %% =====================================================================
 \section{System Boundary and Action Space}
@@ -115,20 +168,51 @@ whether they adapt at runtime. Table~\ref{tab:boundary} states the boundary
 precisely; conflating these layers is the single most common source of
 overclaiming in this design space.
 
-\subsection{Architectural novelty over independent tuning}
-\label{sec:architectural-novelty}
+\subsection{Design principles and transferability}
+\label{sec:principles}
 
-SAGE-MM's novelty is not the union of four familiar mechanisms. It is an
-architectural pattern for making cross-layer tuning reviewable: (i) separate
-irreversible build/source decisions from reversible online actions; (ii) map
-heterogeneous runtime and OS signals into a dimensionless pressure contract;
-(iii) restrict online authority to a bounded interval and one gate; (iv) order
-prediction, actuation, and learning causally; and (v) place fail-closed and
-supervisory guards outside the interchangeable policy. This decomposition lets
-a threshold, exponentially weighted moving average (EWMA), or ridge policy be
-replaced without changing mapping
-eligibility or the safety envelope, which is what distinguishes the coordination
-contract (Table~\ref{tab:boundary}) from independently applied mechanisms.
+SAGE-MM's novelty is not the union of familiar mechanisms. It is a pattern for
+making cross-layer memory tuning reviewable, stated here as five principles so
+that a reader can judge it independently of our particular platform.
+
+\begin{enumerate}
+  \item[\textbf{P1}] \emph{Separate irreversible decisions from reversible
+  ones.} Launch-time heap sizing and source-level interop conversion change
+  only when firmware or application code changes, so they are fixed before
+  measurement. Only the decision that can be undone within milliseconds---the
+  reclamation interval and compaction gate---is allowed to adapt online.
+  \item[\textbf{P2}] \emph{Map heterogeneous signals into one dimensionless
+  contract.} GC pause, fragmentation, fault rate, and resident growth are
+  normalized to dimensionless, clamped features and combined as a maximum
+  violation, so no coefficient silently adds milliseconds to MiB.
+  \item[\textbf{P3}] \emph{Bound the online authority.} The controller moves
+  one interval and one gate. A small action space is what makes the safety
+  envelope (hysteresis, cooldown, bounded steps) small enough to state and
+  test exhaustively.
+  \item[\textbf{P4}] \emph{Order prediction, action, and learning causally.}
+  A prediction is made before it is acted on, scored against the next observed
+  interval, and only then used for an update; reporting runs freeze the
+  weights.
+  \item[\textbf{P5}] \emph{Put fail-closed and supervisory guards outside the
+  interchangeable policy.} Invalid telemetry holds the last safe state with
+  compaction on; a policy-independent supervisor latches reclamation off when
+  refault pressure and input latency breach a service objective; the
+  non-learning threshold is the default and a learned policy must justify its
+  cost.
+\end{enumerate}
+
+\emph{Transfer to another runtime.} The principles name the questions to ask
+of a new setting rather than a claim that they are theorems. A JVM or Android
+ART runtime would put its heap cap at launch (P1), keep a normalized telemetry
+contract across GC and pager signals (P2), and expose only a reclamation gate
+and interval to the controller (P3); Mono or Go would differ in which layer
+offers a reversible knob, and where one does not exist P1 says to measure that
+layer offline instead of inventing a slow online loop. The prediction the
+principles make is therefore falsifiable: in any fixed-budget runtime, the
+static layers should own footprint and GC tail, and the bounded online layer
+should own refault-driven latency---which is what we observe in
+Section~\ref{sec:results}. Establishing whether that split holds on a
+different collector or SoC is future work (Section~\ref{sec:threats}).
 
 \begin{table*}[t]
   \caption{Cross-layer action boundary. Only the online policy adapts at
@@ -137,7 +221,7 @@ contract (Table~\ref{tab:boundary}) from independently applied mechanisms.
   without source changes, after firmware replacement.}
   \label{tab:boundary}
   \small
-  \begin{tabular}{@{}p{3.1cm}p{2.4cm}p{2.0cm}p{\dimexpr\textwidth-7.5cm-6\tabcolsep\relax}@{}}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.0cm}p{\dimexpr\textwidth-7.5cm-6\tabcolsep\relax}@{}}
     \toprule
     \textbf{Mechanism} & \textbf{Lifecycle} & \textbf{Adaptive?} &
     \textbf{Notes} \\
@@ -171,14 +255,15 @@ exhaustively.
 \section{Design}
 \label{sec:design}
 
-We present the design in three parts, matching the action boundary:
-static interventions (\S\ref{sec:static}), the adaptive controller
-(\S\ref{sec:controller}), and the reclamation implementation
-(\S\ref{sec:reclaim}). Static interventions (heap build $G$, interop $I$) sit
-upstream and reduce the pressure presented to a single online controller, which
-normalizes per-interval telemetry into a dimensionless pressure, emits two
-bounded actions (reclamation interval $T$ and a compaction gate), and drives a
-guarded reclamation path; only the control path adapts online.
+The design has three parts, matching the action boundary: the two static
+interventions (\S\ref{sec:static}), the online controller
+(\S\ref{sec:controller}), and the reclamation routine it drives
+(\S\ref{sec:reclaim}). The two static interventions (heap setting $G$, interop
+conversion $I$) are chosen before the program starts and reduce the load the
+controller later sees. The controller reads per-interval telemetry, turns it
+into one dimensionless pressure value, and emits two bounded actions---the
+reclamation interval $T$ and the compaction gate---which drive a guarded
+reclamation path. Only this last path changes while the program runs.
 
 \subsection{Static interventions}
 \label{sec:static}
@@ -256,9 +341,11 @@ $[T_{\min},T_{\max}]$, telemetry, cooldown, and candidate budget.
   $[T_{\min},T_{\max}]$.
 \end{itemize}
 
-\paragraph{Causal learning.}
-The ridge prediction is computed \emph{before} its update; when the true
-$y(t{+}1)$ arrives, the controller records the prequential loss
+\paragraph{Predict-then-update learning.}
+The learned policy is updated in a strictly causal order (called
+\emph{prequential} evaluation in the online-learning literature). The ridge
+prediction is made \emph{before} it is used; when the true $y(t{+}1)$ arrives,
+the controller records the prediction error
 $[\hat{y}(t{+}1)-y(t{+}1)]^2/2$ and takes one online ridge stochastic gradient
 descent (SGD) step,
 \begin{equation}
@@ -385,11 +472,15 @@ per-architecture heap
 sweeps, isolated interop benchmarks, and multi-hour endurance are specified below
 but reserved as future evaluation (Section~\ref{sec:limitations}).
 \par\smallskip
-\noindent\textbf{RQ1 (Ablation).} Along the coordination ladder---stock, heap
-build ($G$), interop ($I$), reclamation ($R$), controller ($C$)---what
-sequential increment does each step add for peak proportional set size (PSS), GC
-tail pause, refault
-rate, and input tail latency on the two profiles?
+\noindent\textbf{RQ1 (Configuration ladder).} Along the measured configuration
+path---stock, heap setting ($G$), interop conversion ($I$), reclamation ($R$),
+controller ($C$, in three policy variants)---what absolute change does each
+consecutive step make to peak proportional set size (PSS), GC tail pause,
+refault rate, and input tail latency on the two builds? This is a sequential
+ladder along one build order, \emph{not} a factorial ablation; it shows what
+each combination of settings actually delivers, and we draw no isolated
+main-effect claim from it (the missing factorial cells are listed in
+Section~\ref{sec:threats} and Appendix~\ref{app:factorial}).
 
 \noindent\textbf{RQ2 (Policy).} Under identical bounds, telemetry, cooldown, and
 candidate budget, does the controller recover the refault cost of static
@@ -446,6 +537,18 @@ where coordination should help, do nothing, and be resisted; the tables
 enumerate only supplied cases, so an omitted condition acquires no result by
 extrapolation.
 
+\emph{Representativeness and its limits.} We treat these workloads as three
+points on a spectrum of working-set churn and code-page reuse, not as a survey
+of real applications: they are scripted and span one playback pattern, one
+compact pattern, and one switch-heavy pattern. A wider set (for example video
+and UI applications with different working-set sizes, switch intervals, and
+storage latencies) is needed before generalizing beyond them, and we do not
+claim it here. What the three points support is narrower and still useful: an
+adverse point that bounds the worst case, a neutral point that tests for
+manufactured work, and a favorable point where the design should pay off. The
+protocol for expanding the workload matrix is specified in
+Section~\ref{sec:threats} but not collected.
+
 \subsection{Baselines and protocol}
 \label{sec:method-factorial}
 Canonical names are used without aliases: \textsf{Stock}, \textsf{Static-G},
@@ -477,7 +580,14 @@ with their counts). For policy comparisons we additionally bootstrap the unpaire
 difference of independent run means
 $\Delta=\overline{x}_{\mathrm{Ridge}}-\overline{x}_{\mathrm{EWMA}}$; the direct
 $95\%$ interval is the inferential object, and estimates whose interval includes
-zero are described only as numerical differences.
+zero are described only as numerical differences. Where the text compares two
+conditions without a separate difference interval, it does so against the
+measurement resolution of the bundle: with $n{=}30$ runs per condition, a
+two-sided 95\% interval resolves a between-condition difference of about
+\MDDPssA\,MiB in peak PSS, \MDDGcA\,ms in GC p99, \MDDFaultA\,faults/s and
+\MDDInputA\,ms in input p99 on ARM32 (\MDDPssB, \MDDGcB, \MDDFaultB,
+\MDDInputB on ARM64). Differences smaller than these are described as within
+measurement noise.
 
 %% =====================================================================
 \section{Results}
@@ -513,22 +623,65 @@ ISA/runtime-build robustness on fixed hardware, not diversity across physically
 distinct SoCs; they agree in direction and ordering throughout, so we quote ARM32
 in prose and note the ARM64 value only where it differs materially.
 
-\subsection{RQ1: layer-by-layer ablation}
+\subsection{Direct performance of every measured configuration}
+\label{sec:direct-performance}
+\input{measured/measured-ledger}
+
+Table~\ref{tab:ledger} gives absolute performance for the baseline and the full
+design in all six workload $\times$ platform cells, so that the effect of each
+configuration can be read in the units of the metric and not only as an index.
+In the favorable workload on ARM32 the full design lowers peak PSS from
+$241.6$ to $183.0$\,MiB ($\Delta=-58.6$\,MiB, 95\% CI $[-61.2,-56.1]$), GC p99
+from $49.7$ to $31.1$\,ms ($-18.6$\,ms), and input p99 from $98.6$ to
+$81.0$\,ms ($-17.5$\,ms), while the page-fault rate rises by $+18.2$/s and the
+controller costs $+1.11$ percentage points of CPU; on ARM64 the same comparison
+is $-75.4$\,MiB, $-15.3$\,ms, $-16.5$\,ms and $+1.11$\,pp at $+21.2$ faults/s.
+In the neutral workload every performance difference interval includes zero
+(controller CPU rises by $1.1$\,pp as expected), so the design does nothing
+when there is nothing to reclaim; in the adverse workload the design costs
+$+10.0$\,MiB PSS and $+19.7$\,ms input p99 on ARM32 ($+16.2$\,MiB and
+$+16.5$\,ms on ARM64). Appendix~Tables~\ref{tab:res-planning-hypothesis}--
+\ref{tab:res-regression} give the same absolute values with confidence
+intervals for all seven configurations in every workload and platform.
+
+\subsection{RQ1: the measured configuration ladder}
 \label{sec:rq1}
 \input{measured/measured-figures}
-The normalized ladder under the favorable workload (Table~\ref{tab:policy-index}
-and Figure~\ref{fig:ablation}) moves different metrics at each step. \textsf{Static-G} lowers the GC tail (GC p99
-to $76\%$ of stock, $49.7\to37.5$\,ms on ARM32) at little footprint change (PSS
-$94\%$); $G{\to}GI$ cuts managed allocation ($-29\%$), taking PSS to $87\%$ and GC
-p99 to $73\%$ with the fault rate unchanged ($\pm1\%$); and $GI{\to}GIR$ gives the
-largest footprint drop (PSS $79\%$) but is the first layer to raise the fault rate
-(to $162\%$; $+63\%$ on ARM64), which cancels the input-latency gain (input p99
-back near $91\%$). The static ladder thus associates later configurations with
-lower footprint and GC tail but cannot identify interactions without the
-unmeasured factorial cells; what it does establish is that the layers
-\emph{compose}---each step adds a bounded, separately attributable increment under
-one safety contract---while the $GI{\to}GIR$ refault penalty is one the static
-configuration cannot manage (the $2^4$ design is deferred, Section~\ref{sec:limitations}).
+\input{measured/measured-ladder-favorable}
+Table~\ref{tab:ladder-favorable} states, in absolute units, what each added
+mechanism changes along the measured path in the favorable workload, and
+Figure~\ref{fig:ablation} shows the same path as normalized indices.
+\textsf{Stock}$\to$\textsf{Static-G} lowers the GC tail by $12.2$\,ms on ARM32
+($9.5$\,ms on ARM64) and input p99 by $7.6$\,ms ($8.9$\,ms) at
+$\Delta$PSS of $-15.7$\,MiB ($-18.2$\,MiB), with no fault-rate change (CI
+includes zero). \textsf{Static-G}$\to$\textsf{Static-GI} removes another
+$15.9$\,MiB of PSS ($23.8$\,MiB) and $4.2$\,ms of input p99 ($2.2$\,ms) with
+the fault rate again unchanged. \textsf{Static-GI}$\to$\textsf{Static-GIR} is
+the largest footprint step ($-21.5$\,MiB on ARM32, $-22.4$\,MiB on ARM64) and
+the first to raise the fault rate ($+47.8$/s, $+62.9$/s), which turns the
+input-latency gain into a small cost ($+3.1$\,ms, $+3.4$\,ms), both intervals
+excluding zero. The online steps then return part of that fault penalty:
+\textsf{Static-GIR}$\to$\textsf{Threshold-GIR} removes $23.4$ faults/s
+($31.7$) and $5.5$\,ms ($5.6$\,ms) of input p99; \textsf{Threshold}$\to$
+\textsf{EWMA} removes another $6.7$ faults/s ($7.0$) and $0.9$\,ms ($2.4$\,ms)
+of input p99; and \textsf{EWMA}$\to$\textsf{Ridge} changes little---its
+largest effect is $-4.1$\,MiB PSS on ARM64 and $-2.4$\,ms input p99 on ARM32,
+while its GC p99 change on ARM32 ($-0.6$\,ms) and its input p99 change on
+ARM64 ($-0.8$\,ms) have intervals that include zero.
+
+Two cautions belong with this table. First, the ladder is a single build
+order, not a factorial design: a step's measured effect may include its
+interaction with the steps already in place, so we do not read any cell as an
+isolated main effect and draw no component-attribution claim from the ladder.
+The full $2^{4}$ factorial over $G/I/R/C$ is not measured here; the 16 cells
+are listed in Appendix~\ref{app:factorial}, and we say so rather than treating
+the missing cells as zero. Second, the effect of a step is workload-dependent:
+in the adverse workload (Appendix~\ref{app:absolute},
+Table~\ref{tab:ladder-adverse}) even the first step, \textsf{Stock}$\to$
+\textsf{Static-G}, is a regression ($+11.3$\,MiB PSS, $+20.0$\,ms input p99,
+$+44.2$ faults/s on ARM32; $+16.9$\,MiB, $+17.7$\,ms, $+56.9$ faults/s on
+ARM64). That sign change between workloads is itself the reason a
+one-path ladder cannot substitute for a factorial experiment.
 
 \subsection{RQ2: online policy comparison}
 \label{sec:rq2}
@@ -542,10 +695,48 @@ reclamation-induced refaults clawed back---while input p99 reaches its lowest
 values ($85/83/81\%$). The ordering is consistent but the margins are small:
 \textsf{Ridge-GIR} gives the best GC p99 ($62\%$ vs.\ EWMA $65\%$) and input p99
 ($81\%$ vs.\ $83\%$) at $1.11\%$ controller CPU versus $0.70\%$ (EWMA) and
-$0.51\%$ (threshold). Direct Ridge--EWMA difference intervals (unpaired bootstrap)
-include zero for ARM32 GC p99 and ARM64 input p99 but exclude it for ARM32 input
-p99 and ARM64 GC p99; the non-learning threshold thus remains a defensible default
-when CPU headroom is tight.
+$0.51\%$ (threshold). Direct Ridge--EWMA difference intervals (unpaired
+bootstrap) include zero for ARM32 GC p99 and ARM64 input p99 but exclude it for
+ARM32 input p99 ($-2.4$\,ms) and ARM64 GC p99 ($-1.4$\,ms); against the
+measurement resolution of Section~\ref{sec:method}, the learned policy's
+advantage is therefore small and build-dependent. The non-learning threshold
+remains a defensible default when CPU headroom is tight.
+
+\subsection{What the fault rate is worth in latency}
+\label{sec:fault-latency}
+\input{measured/measured-fault-latency}
+A page-fault number becomes useful only when it is tied to the performance the
+user sees. The measured bundle allows that in three ways. First, across all
+$1{,}260$ runs the correlation between page-fault rate and input p99 is weak
+($r=\FLpooledR$), and within a configuration it vanishes ($r=\FLwithinR$); a
+regression of input p99 on the fault rate with configuration fixed effects
+(the $42$ conditions as indicators) gives $\FLfeBeta$\,ms per fault/s
+(standard error $\FLfeSE$), indistinguishable from zero. Run-to-run fluctuation
+in faults therefore does not move tail latency by itself; latency is set by
+which configuration is running.
+
+Second, comparing configurations (Table~\ref{tab:fault-latency} and
+Figure~\ref{fig:fault-latency}) shows that the price of a fault is strongly
+regime-dependent. In the adverse, refault-dominated regime one fault per second
+is worth $+0.41$\,ms of input p99 on ARM32 ($R^2=0.97$) and $+0.27$\,ms on
+ARM64 ($R^2=0.96$), with bootstrap intervals excluding zero; in the neutral
+regime the slope is indistinguishable from zero. In the favorable regime the
+cross-configuration association between fault rate and latency is actually
+negative, because the GC-pause reduction dominates ($+0.89$\,ms of input p99
+per ms of GC p99 on ARM32, $R^2=0.92$): the reclamation step raises faults, but
+the static layers have already removed enough GC work that total input latency
+still falls.
+
+Third, the supervisor on/off contrast isolates the fault channel
+(Table~\ref{tab:fault-price}). Switching reclamation off removes $41.2$
+faults/s and $16.9$\,ms of input p99 on ARM32, a price of \FLsupRatioA\,ms per
+fault/s (95\% CI $[\FLsupRatioALo,\FLsupRatioAHi]$), and $48.2$ faults/s and
+$11.4$\,ms on ARM64, \FLsupRatioB\,ms per fault/s
+($[\FLsupRatioBLo,\FLsupRatioBHi]$). This is the practical meaning of a fault
+rate: in the regime where reclamation backfires, a few dozen faults per second
+are tens of milliseconds of tail latency; in the favorable regime a similar
+fault increase is more than paid for by the GC savings. We therefore report the
+fault rate with its latency price rather than as a standalone metric.
 
 \subsection{RQ3: robustness across workload regimes}
 \label{sec:rq3}
@@ -570,28 +761,36 @@ are eliminated. Every difference interval excludes zero. Reclamation resumes
 automatically after roughly $10$--$11$\,s once fault and latency fall below the
 recovery thresholds. The supervisor does not turn the adverse regime into a
 \emph{gain}, but it detects it within seconds and bounds the worst case, which is
-the deployment-relevant guarantee.
+the deployment-relevant guarantee. The adverse ladder in
+Appendix~\ref{app:absolute} (Table~\ref{tab:ladder-adverse}) adds that none of
+the later steps recovers the regression in this regime either, which is
+consistent with the latency price of a fault measured in
+Section~\ref{sec:fault-latency}.
 
 \input{measured/measured-supervisor}
 
 \subsection{Discussion}
 \label{sec:discussion}
-Three findings follow. First, footprint and refault behavior are governed by
-\emph{different} layers---the static heap/interop/reclamation stack sets peak PSS
-and GC tail, the online controller almost exclusively governs refault rate and
-input latency---so a single ``SAGE-MM improvement'' would blur the design:
-removing reclamation removes most of the footprint benefit, removing the
-controller most of the refault safety. Second, the learned policy is numerically
-better than a tuned threshold on the reported latency means, but the effect is
-small and carries a measurable CPU cost, so ridge is best treated as an option
-justified per deployment inside a fixed safety envelope, with the non-learning
-threshold the recommended default. Third, the neutral and adverse regimes
-characterize the measured envelope---neutral within the descriptive intervals
-when no gain exists, negative when reclamation backfires, with the supervisor
-containing the adverse regression rather than leaving it unhandled. The ARM32 and
-ARM64 profiles agree throughout, strengthening internal validity across these two
-builds without establishing generality to other devices or runtimes
-(Section~\ref{sec:threats}).
+Three findings follow. First, the layers own different metrics: along the
+measured path the static heap and interop settings reduce peak PSS and GC tail,
+and the online controller mainly reduces the fault rate and the input latency
+that follows from it; the reclamation lever is the one that buys the last part
+of the footprint at the cost of faults. A single ``SAGE-MM improvement'' would
+therefore blur what the design does. Second, the learned policy is numerically
+better than a tuned threshold on the reported latency means, but the gap is
+small ($-2.4$\,ms input p99 on ARM32, not resolved on ARM64), carries a
+measurable CPU cost ($+0.4$--$0.6$\,pp over EWMA and threshold), so ridge is
+best treated as an option justified per deployment inside a fixed safety
+envelope, with the non-learning threshold the recommended default. Third, the
+latency price of a fault is regime-specific (Section~\ref{sec:fault-latency}):
+about $\FLsupRatioB$--$\FLsupRatioA$\,ms per fault/s in the adverse regime and
+effectively zero in the neutral regime. The neutral and adverse regimes
+therefore characterize the measured envelope---neutral within the descriptive
+intervals when no gain exists, negative when reclamation backfires, with the
+supervisor containing the adverse regression rather than leaving it unhandled.
+The ARM32 and ARM64 builds agree throughout, strengthening internal validity
+across these two builds without establishing generality to other devices or
+runtimes (Section~\ref{sec:threats}).
 
 \subsection{Lessons learned and open problems}
 \label{sec:lessons}
@@ -605,8 +804,8 @@ own footprint and GC tail, while only the online path moves refault rate and
 input latency, so a single aggregate ``speedup'' hides where a change actually
 acts and which guard protects it.
 (ii)~Spend the footprint budget offline first---the launch-time heap
-configuration and the reviewed value-type conversion delivered the bulk of the
-peak-memory and GC-tail reduction at zero runtime risk, before any adaptive
+configuration and the reviewed value-type conversion delivered most of the
+peak-memory and GC-tail reduction at zero runtime overhead, before any adaptive
 component was enabled.
 (iii)~Keep the online actuator \emph{narrow}: restricting it to one reclamation
 interval and one compaction gate is what makes its safety envelope (hysteresis,
@@ -621,6 +820,11 @@ merely tunes---bounding the worst case mattered more than optimizing the best.
 (vi)~Make measurement fail-closed and release the per-run bundle: the discipline
 that refuses to emit a number without its source is cheap to build and is what
 lets a reader (or a future maintainer) trust, and re-derive, every value.
+(vii)~Price the page-fault metric in latency before acting on it: in our data
+a fault per second costs about $\FLsupRatioB$--$\FLsupRatioA$\,ms of input
+tail latency in the adverse regime and nothing measurable in the neutral
+regime (Section~\ref{sec:fault-latency}), so a fault-rate target that ignores
+the workload can optimize the wrong quantity.
 
 \emph{Open problems for future work.} The design is validated on one SoC in its
 32- and 64-bit builds; establishing cross-SoC and cross-runtime generality (for
@@ -724,38 +928,54 @@ and storage-dependent latency, which the guards reduce but do not eliminate, and
 the ridge model may offer no benefit over a tuned threshold---cases we report.
 The measured bundle covers the coordination ladder, the three regimes, and the
 adverse-regime supervisor (Table~\ref{tab:supervisor}) on two profiles at $30$
-runs per condition. Three specified protocol parts are not yet collected, and we
-make no empirical claim for them: (i) a per-architecture
-\texttt{DOTNET\_GCgen0size} sweep; (ii) isolated value-type interop
-micro/macro-benchmarks with native-ABI checks (the ablation measures interop only
-as the $G{\to}GI$ step); and (iii) multi-hour endurance and the full
-adverse-injection matrix with OOM/kernel-log censoring. These, plus the helper's
-device-side overhead and false-positive rates, are the primary future work before
-a production-stability or per-architecture-tuning claim.
+runs per condition.
+
+\emph{What is not measured, and what we therefore do not claim.} (i)~The
+configuration ladder is a single build order, not a factorial experiment: only
+$5$ of the $16$ cells of the $G/I/R/C$ design are measured (Appendix~\ref{app:factorial}),
+and the $11$ missing cells---which would be needed to separate main effects
+from interactions---are not collected. We therefore make no component-attribution
+claim from the ladder. (ii)~The three workloads are scripted points on a
+spectrum of working-set churn, not a survey of real applications; a wider
+workload set over working-set size, switch rate, and storage latency is not
+collected. (iii)~The fault--latency slopes of Section~\ref{sec:fault-latency}
+are observational across configurations except for the supervisor on/off
+contrast, which is an intervention; the slopes describe the measured envelope,
+not a universal constant. (iv)~Three specified protocol parts remain future
+work: a per-architecture \texttt{DOTNET\_GCgen0size} sweep; isolated value-type
+interop micro/macro-benchmarks with native-ABI checks (the ladder measures
+interop only as the $G{\to}GI$ step); and multi-hour endurance with the full
+adverse-injection matrix and OOM/kernel-log censoring. These, plus the helper's
+device-side overhead and false-positive rates, are the primary future work
+before a production-stability or per-architecture-tuning claim.
 
 %% =====================================================================
 \section{Conclusion}
 \label{sec:conclusion}
 
 On memory-constrained embedded devices running managed runtimes, SAGE-MM
-coordinates heap configuration, interop allocation, and clean-page reclamation
-under a single process memory budget through a narrow, safety-guarded online
-action, rather than tuning them in isolation: a
-launch-time heap decision and a source-time allocation decision are separated from
-one online policy that adjusts a single reclamation interval and compaction gate,
-with fail-closed telemetry handling and a learned policy that must justify itself
-against a tuned threshold. The measured ablation shows the layers act on different
-metrics---the static heap/interop/reclamation stack sets peak PSS and GC tail (to
-about $76\%$ and $62\%$ of stock under the favorable workload) while the online
-controller governs refault rate and input latency, recovering roughly two-thirds
-of the reclamation-induced refaults at $\approx1\%$ CPU. Across the three regimes
-the design wins where a gain exists, stays within measurement noise where none
-does, and regresses where reclamation backfires---a regime the supervisor detects
-within seconds and contains toward the stock baseline, halving controller CPU and
-eliminating the observed OOM events. Every reported value ties to a configuration,
-independent run, and source record; empirical conclusions are limited to the
-collected platform profiles and workload regimes, and claims beyond them are
-future evaluation. \MeasurementAbstract{}
+coordinates heap sizing, interop allocation, and clean-page reclamation under a
+single process memory budget through a narrow, safety-guarded online action,
+rather than tuning them in isolation: a launch-time heap decision and a
+source-time allocation decision are separated from one online policy that
+adjusts a single reclamation interval and compaction gate, with fail-closed
+telemetry handling and a learned policy that must justify itself against a
+tuned threshold. The measured configuration ladder shows the layers act on
+different metrics---the static heap and interop settings reduce peak PSS and GC
+tail (to about $76\%$ and $62\%$ of stock under the favorable workload) while
+the online controller mainly reduces the fault rate and the input latency that
+follows from it, recovering roughly two-thirds of the reclamation-induced
+refaults at $\approx1\%$ CPU. We also measured what a fault is worth: about
+$\FLsupRatioB$--$\FLsupRatioA$\,ms of input tail latency per fault per second
+in the refault-dominated regime and nothing measurable in the neutral regime.
+Across the three regimes the design wins where a gain exists, stays within
+measurement noise where none does, and regresses where reclamation
+backfires---a regime the supervisor detects within seconds and contains toward
+the stock baseline, halving controller CPU and eliminating the observed OOM
+events. Every reported value ties to a configuration, independent run, and
+source record; empirical conclusions are limited to the collected platform
+profiles and workload regimes, and claims beyond them are future evaluation.
+\MeasurementAbstract{}
 
 %% =====================================================================
 
@@ -785,3 +1005,70 @@ aspects of the work.
 \section*{ORCID}
 \noindent\textit{Geunsik Lim}~\orcidlink{0000-0003-1845-7132}~\url{https://orcid.org/0000-0003-1845-7132}
 
+
+%% =====================================================================
+\appendix
+
+\section{Absolute performance of every measured configuration}
+\label{app:absolute}
+
+These tables give the measured absolute mean and two-sided 95\% bootstrap
+confidence interval for every configuration, workload, and build, together
+with the run inventory. They are the data behind the normalized indices of
+Table~\ref{tab:policy-index} and the end-to-end comparison of
+Table~\ref{tab:ledger}.
+
+\input{measured/measured-results-absolute}
+
+The adverse-workload configuration ladder referred to in RQ1 and RQ3 is
+given next: it reports the absolute mean change between consecutive steps in
+the adverse (refault-dominated) workload, with its bootstrap interval.
+
+\input{measured/measured-ladder-adverse}
+
+\section{The full \texorpdfstring{$2^{4}$}{2-to-the-4} factorial design: measured and missing cells}
+\label{app:factorial}
+
+The measured configuration ladder is sequential and therefore cannot separate
+a mechanism's main effect from its interaction with the other mechanisms. A
+full $2^{4}$ factorial over the heap setting ($G$), interop conversion ($I$),
+reclamation ($R$), and controller ($C$) would require the 16 cells below.
+Five cells are measured: the four static steps and the controller cell, where
+three policy variants (Threshold, EWMA, Ridge) are reported as separate
+conditions. The remaining 11 cells are not collected; completing them at the
+same protocol ($3$ workloads $\times$ $2$ builds $\times$ $30$ runs) would add
+$1{,}980$ runs. We list them so that the scope of our claims is explicit and
+so that a follow-on campaign can extend the released bundle without
+re-deriving the design.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \begin{tabular}{@{}ccccc l c@{}}
+    \toprule
+    $G$ & $I$ & $R$ & $C$ & Configuration & Measured \\
+    \midrule
+    0 & 0 & 0 & 0 & Stock (baseline) & yes \\
+    1 & 0 & 0 & 0 & Static-G & yes \\
+    1 & 1 & 0 & 0 & Static-GI & yes \\
+    1 & 1 & 1 & 0 & Static-GIR & yes \\
+    1 & 1 & 1 & 1 & Threshold-/EWMA-/Ridge-GIR & yes (3 policies) \\
+    \midrule
+    0 & 0 & 0 & 1 & controller only & no \\
+    0 & 0 & 1 & 0 & reclamation only & no \\
+    0 & 0 & 1 & 1 & reclamation $+$ controller & no \\
+    0 & 1 & 0 & 0 & interop only & no \\
+    0 & 1 & 0 & 1 & interop $+$ controller & no \\
+    0 & 1 & 1 & 0 & interop $+$ reclamation & no \\
+    0 & 1 & 1 & 1 & interop $+$ reclamation $+$ controller & no \\
+    1 & 0 & 0 & 1 & heap $+$ controller & no \\
+    1 & 0 & 1 & 0 & heap $+$ reclamation & no \\
+    1 & 0 & 1 & 1 & heap $+$ reclamation $+$ controller & no \\
+    1 & 1 & 0 & 1 & heap $+$ interop $+$ controller & no \\
+    \bottomrule
+  \end{tabular}
+  \caption{The $2^{4}$ design over heap setting ($G$), interop conversion
+  ($I$), reclamation ($R$), and controller ($C$); measured cells are those
+  reported in this paper.}
+  \label{tab:factorial}
+\end{table}

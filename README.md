@@ -6,7 +6,7 @@
 
 ## Title
 
-**SAGE-MM: Cross-Layer Coordination of Managed Heap, Native Interop, and Page Reclamation for Managed Runtimes under Fixed Memory Budgets**
+**SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices**
 
 - Author: Geunsik Lim (Sungkyunkwan University, Suwon, South Korea)
 
@@ -144,6 +144,17 @@ and rerun the build to refresh every table, figure, and the readiness gate.
 
 The Python scripts use only the standard library, except
 `make_example_supervisor.py` (NumPy).
+
+### Revision analysis (SPE 3924450 Major Revision)
+
+The same generator now also produces the revision fragments used in the
+manuscript: `measured-ladder-favorable.tex` / `measured-ladder-adverse.tex`
+(absolute effect of each consecutive configuration step with bootstrap CIs),
+`measured-ledger.tex` (absolute Stock vs Ridge-GIR performance in every
+workload and platform), `measured-fault-latency.tex` (regression of input p99
+on page-fault rate and GC p99 per regime, supervisor on/off fault price,
+scatter figure) and `measured-macros.tex` (noise-floor and correlation numbers
+used in the prose). They are computed from the unchanged measurement bundle.
 
 ### Checking the bundle
 

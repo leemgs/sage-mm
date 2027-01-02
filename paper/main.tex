@@ -23,7 +23,7 @@
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.16}
 \usepackage{hyperref}
-\hypersetup{hidelinks}
+\hypersetup{hidelinks,hypertexnames=false}
 \usepackage{orcidlink}   % ORCID icon in the author block
 \usepackage{algorithm}
 \usepackage{algpseudocode}
@@ -36,11 +36,12 @@
 \providecommand{\doi}[1]{\href{https://doi.org/#1}{#1}}
 
 \input{measured/measurement-state}
+\input{measured/measured-macros}
 
 \begin{document}
 
-\title{\textbf{SAGE-MM: Cross-Layer Coordination of Managed Heap, Native
-Interop, and Page Reclamation for Managed Runtimes under Fixed Memory Budgets}}
+\title{\textbf{SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation
+on Memory-Constrained Devices}}
 
 \author{Geunsik Lim~\orcidlink{0000-0003-1845-7132}\\[4pt]
   \normalsize Sungkyunkwan University, Suwon, Republic of Korea\\
@@ -62,8 +63,9 @@ Interop, and Page Reclamation for Managed Runtimes under Fixed Memory Budgets}}
 
 \input{body}
 
+\clearpage
 \bibliographystyle{IEEEtranDOI}
-\bibliography{sagemm}
+{\sloppy\hbadness=10000\bibliography{sagemm}}
 
 \vspace{1em}
 \noindent\textbf{AUTHOR BIOGRAPHY}
