@@ -63,17 +63,35 @@ def dashboard(title, subtitle, kpis, donut, panels, source, w=760):
 
     def draw_hbars(x, yy, pw, p):
         _, pt, items = p; row = 26; ph = 40 + row * len(items) + 8; panel_box(x, yy, pw, ph, pt)
-        labw = min(pw * 0.5, max(60, 6.6 * max(len(l) for l, _ in items) + 12)); mx = max(n for _, n in items) or 1; bw = pw - labw - 56
-        for i, (lab, n) in enumerate(items):
+        items = [(it[0], it[1], it[2] if len(it) > 2 else '') for it in items]
+        labw = min(pw * 0.5, max(60, 6.6 * max(len(l) for l, _, _ in items) + 12)); mx = max(n for _, n, _ in items) or 1; bw = pw - labw - 64
+        for i, (lab, n, unit) in enumerate(items):
             ry = yy + 36 + i * row; bl = bw * n / mx; col = SRC_PAL[i % len(SRC_PAL)]
             out.append(f'<text class="l" x="{x+labw:.1f}" y="{ry+14:.1f}" text-anchor="end">{E(lab)}</text>'
-                       f'<rect x="{x+labw+8:.1f}" y="{ry+2:.1f}" width="{max(bl,2):.1f}" height="16" rx="4" fill="{col}"><title>{E(lab)}: {n}</title></rect>'
-                       f'<text class="v" x="{x+labw+14+bl:.1f}" y="{ry+15:.1f}">{n}</text>')
+                       f'<rect x="{x+labw+8:.1f}" y="{ry+2:.1f}" width="{max(bl,2):.1f}" height="16" rx="4" fill="{col}"><title>{E(lab)}: {_fmt(n)}{E(unit)}</title></rect>'
+                       f'<text class="v" x="{x+labw+14+bl:.1f}" y="{ry+15:.1f}">{_fmt(n)}{E(unit)}</text>')
         return ph
 
     def draw_groups(x, yy, pw, p):
-        _, pt, groups = p; row = 44; ph = 40 + row * len(groups) + 4; panel_box(x, yy, pw, ph, pt)
+        _, pt, groups = p; row = 44
+        leg = []
+        for _, parts in groups:
+            for lab, n, col in parts:
+                if (lab, col) not in leg: leg.append((lab, col))
+        lrows, lx = 1, 0
+        for lab, _ in leg:
+            wv = 20 + 6.6 * len(lab) + 14
+            if lx + wv > pw - 24: lrows += 1; lx = 0
+            lx += wv
+        ph = 40 + row * len(groups) + 4 + lrows * 18 + 4; panel_box(x, yy, pw, ph, pt)
         bw = pw - 24
+        ly, lx = yy + 36 + row * len(groups) + 10, 0
+        for lab, col in leg:
+            wv = 20 + 6.6 * len(lab) + 14
+            if lx + wv > pw - 24: ly += 18; lx = 0
+            out.append(f'<rect x="{x+12+lx:.1f}" y="{ly-9:.1f}" width="10" height="10" rx="2" fill="{col}"/>'
+                       f'<text class="s" x="{x+26+lx:.1f}" y="{ly:.1f}">{E(lab)}</text>')
+            lx += wv
         for i, (g, parts) in enumerate(groups):
             ry = yy + 36 + i * row; tot = sum(n for _, n, _ in parts) or 1; gx = x + 12
             out.append(f'<text class="l" x="{gx:.1f}" y="{ry+11:.1f}">{E(g)} — {tot}</text>')
@@ -101,7 +119,7 @@ def dashboard(title, subtitle, kpis, donut, panels, source, w=760):
     h = y + 22
     desc = title + '. ' + '; '.join(f'{lab} {v[0] if isinstance(v, tuple) else v}' for v, lab, _ in kpis) + '. ' + \
         donut[0] + ': ' + ', '.join(f'{lab} {n}' for lab, n, _ in donut[1]) + '. ' + \
-        ' '.join(p[1] + ': ' + (', '.join(f'{l} {n}' for l, n in p[2]) if p[0] == 'hbars' else
+        ' '.join(p[1] + ': ' + (', '.join(f'{it[0]} {_fmt(it[1])}{it[2] if len(it) > 2 else ""}' for it in p[2]) if p[0] == 'hbars' else
                  '; '.join(g + ' ' + ', '.join(f'{l} {n}' for l, n, _ in parts) for g, parts in p[2])) + '.' for p in panels)
     return S._wrap(w, h, title, ''.join(out), source, desc)
 
