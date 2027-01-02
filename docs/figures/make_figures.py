@@ -124,6 +124,152 @@ def dashboard(title, subtitle, kpis, donut, panels, source, w=760):
     return S._wrap(w, h, title, ''.join(out), source, desc)
 
 
+# ---------------------------------------------------------------- measurement bundle (paper/measured/evaluation-data)
+EVAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'paper', 'measured', 'evaluation-data')
+ORDER = ['Stock', 'Static-G', 'Static-GI', 'Static-GIR', 'Threshold-GIR', 'EWMA-GIR', 'Ridge-GIR']
+
+
+def load_bundle():
+    import csv
+    def rows(name):
+        with open(os.path.join(EVAL, name), newline='', encoding='utf-8-sig') as f:
+            return list(csv.DictReader(f))
+    return rows('absolute_results_30run.csv'), rows('policy_indices_30run.csv')
+
+
+def means(rows, key, val, filt=None):
+    acc = {}
+    for r in rows:
+        if filt and not filt(r):
+            continue
+        acc.setdefault(r[key], []).append(float(r[val]))
+    return {k: sum(v) / len(v) for k, v in acc.items()}
+
+
+def measurement_dashboard(absolute, indices):
+    runs = len(absolute)
+    scen = means(absolute, 'scenario', 'n_runs')
+    counts = {}
+    for r in absolute:
+        counts[r['scenario']] = counts.get(r['scenario'], 0) + 1
+    plan_idx = means(indices, 'treatment', 'input_p99_index', lambda r: r['scenario'] == 'planning_hypothesis')
+    reg_idx = means(indices, 'treatment', 'input_p99_index', lambda r: r['scenario'] == 'regression')
+    pss = means(absolute, 'treatment', 'peak_pss_mb')
+    svg = dashboard(
+        'SAGE-MM 30-run measurement bundle — dashboard',
+        f'{runs:,} completed runs · data_status=measured · synthetic=false · seed 20250902 · 2 platforms × 3 scenarios × 7 treatments × 30 runs',
+        [
+            (f'{runs:,}', 'completed runs', 'manifest run_inventory'),
+            (('0', GREEN), 'failed / censored', 'manifest · 1260 completed'),
+            (('2', BLUE), 'platform pseudonyms', 'ARM32 + ARM64 · 2× RPi 4B'),
+            (('7', '#7c3aed'), 'treatments', 'Stock → Ridge-GIR'),
+            (('3', '#0891b2'), 'workload scenarios', 'planning · no_benefit · regression'),
+            (('30', AMBER), 'runs per cell', 'percentile bootstrap 95% CI'),
+        ],
+        ('Runs per scenario (30 × 7 treatments × 2 platforms)', [
+            ('planning_hypothesis', counts.get('planning_hypothesis', 0), BLUE),
+            ('no_benefit', counts.get('no_benefit', 0), GREEN),
+            ('regression', counts.get('regression', 0), AMBER),
+        ], f'{runs:,}'),
+        [
+            ('hbars', 'input_p99 index · planning_hypothesis',
+             [(t, round(plan_idx[t], 1)) for t in ORDER]),
+            ('hbars', 'input_p99 index · regression',
+             [(t, round(reg_idx[t], 1)) for t in ORDER]),
+            ('hbars', 'Mean peak PSS (MiB) · 6 cells',
+             [(t, round(pss[t], 1), ' MiB') for t in ORDER]),
+        ],
+        'paper/measured/evaluation-data/absolute_results_30run.csv + policy_indices_30run.csv (computed by this script)')
+    S.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'measurement-dashboard.svg'), svg)
+
+
+def config_ladder(absolute):
+    p99 = means(absolute, 'treatment', 'input_p99_ms')
+    pss = means(absolute, 'treatment', 'peak_pss_mb')
+    gc = means(absolute, 'treatment', 'gc_p99_ms')
+    w, h = 760, 430
+    out = [EXTRA]
+    out.append(f'<text class="t" x="14" y="26">SAGE-MM configuration ladder — what each step turns on</text>')
+    out.append('<text class="s" x="14" y="44">G heap build config · I interop value types · R guarded reclamation · P online policy · means over 6 cells × 30 runs</text>')
+    stages = [
+        ('Stock', 'G –  I –  R –  P –', 'no intervention'),
+        ('Static-G', 'G ✓  I –  R –  P –', '+ heap build config'),
+        ('Static-GI', 'G ✓  I ✓  R –  P –', '+ interop conversion'),
+        ('Static-GIR', 'G ✓  I ✓  R ✓  P –', '+ guarded reclamation'),
+    ]
+    online = [
+        ('Threshold-GIR', 'P: threshold (non-learning)'),
+        ('EWMA-GIR', 'P: EWMA predictor'),
+        ('Ridge-GIR', 'P: Ridge online learning'),
+    ]
+    def card(x, y, cw, ch, name, sub, col):
+        mean_p99 = p99[name]; mean_pss = pss[name]
+        out.append(f'<rect class="card" x="{x}" y="{y}" width="{cw}" height="{ch}" rx="10"/>'
+                   f'<rect x="{x}" y="{y}" width="4" height="{ch}" rx="2" fill="{col}"/>'
+                   f'<text class="pt" x="{x+12}" y="{y+22}">{E(name)}</text>'
+                   f'<text class="s" x="{x+12}" y="{y+40}">{E(sub)}</text>'
+                   f'<text class="v" x="{x+12}" y="{y+64}">input p99 {_fmt(mean_p99)} ms</text>'
+                   f'<text class="v" x="{x+12}" y="{y+82}">peak PSS {_fmt(mean_pss)} MiB</text>'
+                   f'<text class="v" x="{x+12}" y="{y+100}">GC p99 {_fmt(gc[name])} ms</text>')
+    for i, (name, flags, sub) in enumerate(stages):
+        x = 14 + i * 186; card(x, 62, 174, 114, name, sub, SRC_PAL[i % len(SRC_PAL)])
+        if i < 3:
+            out.append(f'<path d="M{x+176},119 L{x+184},119" stroke="#94a3b8" stroke-width="2" marker-end="url(#ah)"/>')
+    out.append(f'<text class="pt" x="14" y="210">Online policy on top of Static-GIR (same action boundary: one recovery cycle T + one compression gate)</text>')
+    for i, (name, sub) in enumerate(online):
+        x = 14 + i * 248; card(x, 224, 236, 114, name, sub, [AMBER, '#0891b2', GREEN][i])
+    out.append('<defs><marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#94a3b8"/></marker></defs>'
+               '<rect class="card" x="14" y="356" width="732" height="44" rx="10"/>'
+               '<text class="s" x="26" y="376">Static steps (G→I→R) lower peak PSS and GC p99 but raise the fault rate; online policies recover input latency.</text>'
+               '<text class="s" x="26" y="392">30-run bundle: gains concentrate in planning_hypothesis, not regression — see dashboard above.</text>')
+    return S._wrap(w, h, 'SAGE-MM configuration ladder', ''.join(out),
+                    'paper/measured/evaluation-data/absolute_results_30run.csv · means over 6 cells × 30 runs')
+
+
+def architecture_svg():
+    w, h = 760, 596
+    out = [EXTRA, '<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#64748b"/></marker></defs>']
+    out.append('<text class="t" x="14" y="26">SAGE-MM architecture — three layers coordinated under one memory budget</text>')
+    out.append('<text class="s" x="14" y="44">Static interventions pre-reduce load; only the online controller adapts at runtime (README §2–§5).</text>')
+    tops = [
+        ('1 · Heap build configuration', ['INITIAL_ALLOC ·', 'vendor runtime build'], 'static · no online adaptivity'),
+        ('2 · Interop value types', ['class → struct conversion', 'source / recompile'], 'static · reviewed at source time'),
+        ('3 · Online reclamation', ['madvise(MADV_DONTNEED) private', 'r--p/r-xp files + compression gate'], 'online · runtime'),
+    ]
+    for i, (name, body, tag) in enumerate(tops):
+        x = 14 + i * 248
+        out.append(f'<rect class="card" x="{x}" y="56" width="236" height="86" rx="10"/>'
+                   f'<rect x="{x}" y="56" width="236" height="4" rx="2" fill="{[BLUE, GREEN, AMBER][i]}"/>'
+                   f'<text class="pt" x="{x+12}" y="80">{E(name)}</text>'
+                   f'<text class="s" x="{x+12}" y="101">{E(body[0])}</text>'
+                   f'<text class="s" x="{x+12}" y="117">{E(body[1])}</text>'
+                   f'<text class="tag" x="{x+12}" y="134">{E(tag)}</text>')
+        out.append(f'<line x1="{x+118}" y1="142" x2="{x+118}" y2="168" stroke="#64748b" stroke-width="1.6" marker-end="url(#ar)"/>')
+    out.append('<rect class="card" x="14" y="170" width="732" height="252" rx="12"/>'
+               '<text class="pt" x="28" y="194">Online controller (bounded, fail-closed)</text>')
+    boxes = [
+        (28, 206, 344, 84, 'Normalized telemetry (clamped [0,2])', ['GC latency L_gc · fragmentation F_h', 'page-fault rate P_f · resident increase ΔM', 'Pressure y = max service-goal violation']),
+        (386, 206, 346, 84, 'Narrow action space', ['one Recovery Cycle T', 'one Compression Gate', 'all safety attributes enforceable']),
+        (28, 302, 344, 106, 'Policies swapped under the same boundary', ['Threshold (non-learning) · EWMA', 'Ridge (online learning)', 'prequential: predict before update,', 'weights frozen during reporting']),
+        (386, 302, 346, 106, 'Safety · hysteresis · coldness ranking', ['dual-threshold gate + fail-closed on bad telemetry', 'coldness = 0.6·recency + 0.3·frequency + 0.1·size', 'recover minimum prefix K that fills byte budget', 'hot-reuse guard · reject anon/writable/shared/deleted']),
+    ]
+    for x, y, bw, bh, t, lines in boxes:
+        out.append(f'<rect x="{x}" y="{y}" width="{bw}" height="{bh}" rx="8" fill="none" stroke="#cbd5e1" stroke-width="1"/>'
+                   f'<text class="pt" x="{x+10}" y="{y+20}">{E(t)}</text>')
+        for j, line in enumerate(lines):
+            out.append(f'<text class="l" x="{x+10}" y="{y+40+j*17}">{E(line)}</text>')
+    out.append('<line x1="380" y1="248" x2="386" y2="248" stroke="#64748b" stroke-width="1.6" marker-end="url(#ar)"/>'
+               '<line x1="380" y1="460" x2="380" y2="470" stroke="#64748b" stroke-width="1.6" marker-end="url(#ar)"/>')
+    out.append('<rect class="card" x="14" y="472" width="732" height="72" rx="10"/>'
+               '<text class="pt" x="28" y="494">Measured outputs (30-run bundle, 2 platforms × 3 scenarios × 7 treatments)</text>')
+    chips = ['peak PSS (MiB)', 'alloc rate (MiB/s)', 'GC p99 (ms)', 'fault rate (/s)', 'input p99 (ms)', 'CPU (%)']
+    for i, c in enumerate(chips):
+        cx = 28 + i * 118
+        out.append(f'<rect x="{cx}" y="504" width="112" height="28" rx="6" fill="#e2e8f0" opacity="0.7"/>'
+                   f'<text class="s" x="{cx+56}" y="522" text-anchor="middle" style="fill:#334155">{E(c)}</text>')
+    return S._wrap(w, h, 'SAGE-MM architecture', ''.join(out), 'README.md §2–§5 · paper/measured/evaluation-data/manifest.json (6 metrics)')
+
+
 # ---------------------------------------------------------------- data (docs/reference_audit_2026-12-31.md)
 if __name__ == '__main__':
     here = os.path.dirname(os.path.abspath(__file__))
@@ -154,3 +300,7 @@ if __name__ == '__main__':
         'docs/reference_audit_2026-12-31.md §1 (quoted) and §3/§4 rows (산출)')
     S.save(os.path.join(here, 'reference-audit-dashboard.svg'), svg)
     print('wrote reference-audit-dashboard.svg')
+    absolute, indices = load_bundle()
+    measurement_dashboard(absolute, indices); print('wrote measurement-dashboard.svg')
+    S.save(os.path.join(here, 'configuration-ladder.svg'), config_ladder(absolute)); print('wrote configuration-ladder.svg')
+    S.save(os.path.join(here, 'architecture.svg'), architecture_svg()); print('wrote architecture.svg')

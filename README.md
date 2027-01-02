@@ -4,6 +4,8 @@
 
 # SAGE-MM
 
+📊 **Visual guide:** [docs/README.md](docs/README.md) — 30-run measurement dashboard, configuration ladder, architecture diagram and reference audit.
+
 ## Title
 
 **SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices**
