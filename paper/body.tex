@@ -278,8 +278,10 @@ A heap-configuration experiment records the gen0 nursery budget
 (\texttt{DOTNET\_GCgen0size}), compiler flags, source revision, and patch hash
 for each configuration. This is a firmware/launch-time intervention fixed per
 run, not an online control. Collection count, pause distribution, and resident
-memory are measured separately for each architecture and configuration;
-no improvement is inferred from the chosen size.
+memory would be recorded separately for each architecture and configuration;
+the per-architecture sweep is specified protocol but is not collected in this
+study (Section~\ref{sec:threats}), and no improvement is inferred from the
+chosen size.
 
 \paragraph{Value-type interop conversion.}
 A source-time analyzer (diagnostic \textsf{SMM0001}) flags plain-old-data
@@ -288,9 +290,10 @@ across the managed/native boundary. The analyzer is advisory: each
 diagnostic requires human review because conversion can change object
 identity, boxing behavior, copying cost, nullability, memory layout, and
 native ABI. It must not be described as requiring no application
-modification~\cite{xlang2018}. RQ2 measures allocation rate, copying
-cost, and GC pressure for the reviewed conversion; net benefit is determined
-from device traces.
+modification~\cite{xlang2018}. The reviewed conversion enters this study only
+as the $G{\to}GI$ step of the measured configuration ladder; isolated value-type
+interop micro/macro-benchmarks with native-ABI checks are specified protocol and
+are not collected here (Section~\ref{sec:threats}).
 
 \subsection{Adaptive controller}
 \label{sec:controller}
@@ -402,7 +405,7 @@ $(T,\mathbf{w},\textit{mode})$; bounds $[T_{\min},T_{\max}]$
   \State record \textsf{InvalidTelemetry}; enable compaction; suppress reclamation
   \State \Return $\mathrm{clamp}(T,T_{\min},T_{\max})$ \Comment{fail-closed: hold, no model update}
 \EndIf
-\State $\mathbf{x}\gets\textsc{Normalize}(s)$; \quad $y\gets\textsc{Pressure}(s)$ \Comment{Eq.~(1),~(2)}
+\State $\mathbf{x}\gets\textsc{Normalize}(s)$; \quad $y\gets\textsc{Pressure}(s)$ \Comment{Eq.~(1) and the unnumbered pressure equation}
 \If{$\textsc{AdverseForNIntervals}(P_f,L_{\mathrm{input}})$}
   \State latch reclamation off; enable compaction; clear pending update
   \State record \textsf{AdverseShutdown}; \Return $\mathrm{clamp}(T,T_{\min},T_{\max})$
@@ -426,7 +429,7 @@ $(T,\mathbf{w},\textit{mode})$; bounds $[T_{\min},T_{\max}]$
   \State \textsc{FlushModules}$(K)$ excluding recently accessed (hot-reuse guard)
 \EndIf
 \If{$\textit{mode}=\textsf{Ridge}$ \textbf{and} a pending prediction exists \textbf{and} on tuning trace}
-  \State record prequential loss $[\hat{y}-y]^2/2$; take one ridge SGD step \Comment{Eq.~(3)}
+  \State record prequential loss $[\hat{y}-y]^2/2$; take one ridge SGD step \Comment{Eq.~(2)}
 \EndIf
 \State \Return $T$
 \end{algorithmic}
@@ -586,7 +589,7 @@ measurement resolution of the bundle: with $n{=}30$ runs per condition, a
 two-sided 95\% interval resolves a between-condition difference of about
 \MDDPssA\,MiB in peak PSS, \MDDGcA\,ms in GC p99, \MDDFaultA\,faults/s and
 \MDDInputA\,ms in input p99 on ARM32 (\MDDPssB, \MDDGcB, \MDDFaultB,
-\MDDInputB on ARM64). Differences smaller than these are described as within
+\MDDInputB\ on ARM64). Differences smaller than these are described as within
 measurement noise.
 
 %% =====================================================================
@@ -640,7 +643,7 @@ In the neutral workload every performance difference interval includes zero
 (controller CPU rises by $1.1$\,pp as expected), so the design does nothing
 when there is nothing to reclaim; in the adverse workload the design costs
 $+10.0$\,MiB PSS and $+19.7$\,ms input p99 on ARM32 ($+16.2$\,MiB and
-$+16.5$\,ms on ARM64). Appendix~Tables~\ref{tab:res-planning-hypothesis}--
+$+16.5$\,ms on ARM64). Appendix~Tables~\ref{tab:res-planning-hypothesis}--%
 \ref{tab:res-regression} give the same absolute values with confidence
 intervals for all seven configurations in every workload and platform.
 
@@ -664,7 +667,7 @@ excluding zero. The online steps then return part of that fault penalty:
 \textsf{Static-GIR}$\to$\textsf{Threshold-GIR} removes $23.4$ faults/s
 ($31.7$) and $5.5$\,ms ($5.6$\,ms) of input p99; \textsf{Threshold}$\to$
 \textsf{EWMA} removes another $6.7$ faults/s ($7.0$) and $0.9$\,ms ($2.4$\,ms)
-of input p99; and \textsf{EWMA}$\to$\textsf{Ridge} changes little---its
+of input p99 (the ARM32 input interval includes zero); and \textsf{EWMA}$\to$\textsf{Ridge} changes little---its
 largest effect is $-4.1$\,MiB PSS on ARM64 and $-2.4$\,ms input p99 on ARM32,
 while its GC p99 change on ARM32 ($-0.6$\,ms) and its input p99 change on
 ARM64 ($-0.8$\,ms) have intervals that include zero.
@@ -765,7 +768,12 @@ the deployment-relevant guarantee. The adverse ladder in
 Appendix~\ref{app:absolute} (Table~\ref{tab:ladder-adverse}) adds that none of
 the later steps recovers the regression in this regime either, which is
 consistent with the latency price of a fault measured in
-Section~\ref{sec:fault-latency}.
+Section~\ref{sec:fault-latency}. The supervisor arms are the dedicated
+experiment in \texttt{adverse\_supervisor.csv} (seed~20260913, $n{=}30$ per
+arm), a separate adverse run set from the main results in
+Tables~\ref{tab:ledger} and~\ref{tab:res-regression}, so their control levels
+differ slightly; the Stock column of Table~\ref{tab:supervisor} is the main
+bundle's adverse Stock baseline.
 
 \input{measured/measured-supervisor}
 
@@ -981,7 +989,7 @@ profiles and workload regimes, and claims beyond them are future evaluation.
 
 \section*{Data Availability Statement}
 \MeasurementAvailability{} The dataset is also deposited in a public archive
-under a persistent identifier (Zenodo, DOI:~\texttt{10.5281/zenodo.22918517}),
+under a persistent identifier (Zenodo, DOI:~\href{https://doi.org/10.5281/zenodo.22918517}{\texttt{10.5281/zenodo.22918517}}),
 together with the measurement and figure-generation pipeline, so that every
 reported value can be regenerated directly from the per-run bundle.
 

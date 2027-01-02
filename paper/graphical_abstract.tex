@@ -29,14 +29,14 @@
   ctrl/.style={rounded corners=2pt, draw=warn!70, fill=ctrlb, line width=0.7pt,
                align=center},
   chip/.style={rounded corners=6pt, draw=hdr!40, fill=white, line width=0.5pt,
-               minimum height=0.6cm, align=center, inner xsep=5pt},
+               minimum height=0.6cm, align=center, inner xsep=3pt, minimum width=1.5cm},
   flow/.style={-{Stealth[length=5pt]}, line width=1pt, hdr!75},
 ]
 \useasboundingbox (0,0) rectangle (17.4,6.6);
 
 %% ---- Title strip ----
 \node[anchor=west, hdr, font=\bfseries\normalsize] at (0.15,6.25)
-  {SAGE-MM: coordinating heap, interop, and code-page reclamation on memory-constrained devices};
+  {SAGE-MM: Coordinating Heap, Interop, and Code-Page Reclamation on Memory-Constrained Devices};
 
 %% =========================================================
 %% Panel A --- the problem: one process budget, three layers
@@ -59,7 +59,7 @@
 %% =========================================================
 \node[anchor=north west, hdr, font=\bfseries] at (6.05,5.75) {SAGE-MM coordination};
 
-\node[stat] (G) at (7.5,4.85) {Heap build \textbf{(G)}\\\scriptsize build-time};
+\node[stat] (G) at (7.5,4.85) {Heap config \textbf{(G)}\\\scriptsize launch-time};
 \node[stat] (I) at (7.5,4.05) {Interop \textbf{(I)}\\\scriptsize source-time};
 \node[align=center, font=\scriptsize, hdr] at (7.5,3.45) {static: reduce the load};
 
@@ -86,10 +86,10 @@
 \node[anchor=north west, hdr, font=\small\bfseries] at (11.9,5.75)
   {Measured: ARM32/ARM64, $n{=}30$};
 
-\node[chip, minimum width=2.05cm] (s1) at (13.35,4.75) {peak PSS \textbf{\textcolor{good}{$-24\%$}}};
-\node[chip, minimum width=2.05cm] (s2) at (15.6,4.75) {GC tail \textbf{\textcolor{good}{$-37\%$}}};
-\node[chip, minimum width=2.05cm] (s3) at (13.35,3.95) {refault \textbf{\textcolor{good}{recovered}}};
-\node[chip, minimum width=2.05cm] (s4) at (15.6,3.95) {ctrl CPU \textbf{$\approx1\%$}};
+\node[chip] (s1) at (13.15,4.75) {peak PSS \textbf{\textcolor{good}{$-24\%$}}};
+\node[chip] (s2) at (15.85,4.75) {GC tail \textbf{\textcolor{good}{$-37$--$38\%$}}};
+\node[chip] (s3) at (13.15,3.95) {refault \textbf{\textcolor{good}{recovered}}};
+\node[chip] (s4) at (15.85,3.95) {ctrl CPU \textbf{$\approx1\%$}};
 
 \node[anchor=west, font=\scriptsize\bfseries, hdr] at (12.4,3.15) {Robust across regimes};
 \node[anchor=west, font=\scriptsize] at (12.55,2.6)

@@ -427,7 +427,8 @@ def policy_table(rows):
         r"\begin{table}[t]",
         r"  \caption{Normalized policy indices (Stock${=}100$ within each "
         r"scenario), mean over $n{=}30$ runs. Values ${<}100$ are improvements; "
-        r"${>}100$ are regressions.}",
+        r"${>}100$ are regressions; the Ctrl CPU column is raw percent, not an "
+        r"index.}",
         r"  \label{tab:policy-index}",
         r"  \small\setlength{\tabcolsep}{5pt}",
         r"  \resizebox{\linewidth}{!}{%",
@@ -470,40 +471,54 @@ def bootstrap_diff(a, b, resamples=BOOTSTRAP_RESAMPLES, alpha=0.05, rng=None):
             diffs[min(resamples - 1, int((1 - alpha / 2) * resamples))])
 
 
+def supervisor_contrast_ci(off, on):
+    """Canonical bootstrap difference interval for a supervisor on/off contrast.
+
+    Table 6 (fault price) and Table 7 (supervisor) report the same on/off
+    contrast; both call this helper, so the identical contrast carries the
+    identical interval in both tables.  Each call starts from the fixed seed
+    (independent of call order), so the values regenerate deterministically.
+    """
+    return bootstrap_diff(off, on, rng=random.Random(BOOTSTRAP_SEED))
+
+
 def supervisor_table(perrun):
     """RQ3 adverse-regime supervisor experiment (adverse_supervisor.csv).
 
     Returns a LaTeX fragment, or None when the file is absent. Contrasts the
     guarded frozen-ridge controller with the AdverseShutdown supervisor off
     (Ridge-GIR) vs on (Ridge-GIR-sup), against the measured Stock adverse
-    baseline, with bootstrap difference intervals.
+    baseline (scenario == regression of the main bundle), with bootstrap
+    difference intervals.
     """
     if not os.path.exists(SUP):
         return None
     sup = [r for r in load(SUP) if r.get("run_status") == "completed"]
     if not sup:
         return None
-    rng = random.Random(BOOTSTRAP_SEED)
     metrics = [("peak_pss_mb", "Peak PSS (MiB)"), ("fault_rate_s", "Fault (/s)"),
                ("input_p99_ms", "Input p99 (ms)"), ("controller_cpu_pct", "Ctrl CPU (\\%)")]
 
-    def vals(rows, plat, treat, col):
+    def vals(rows, plat, treat, col, scenario=None):
         return [float(r[col]) for r in rows
-                if r["platform_scenario"] == plat and r["treatment"] == treat
+                if r["platform_scenario"] == plat
+                and (scenario is None or r.get("scenario") == scenario)
+                and r["treatment"] == treat
                 and r.get(col) not in (None, "")]
 
     body, notes = [], []
     for plat in ("ARM32-scenario", "ARM64-scenario"):
         short = _PLAT_SHORT.get(plat, plat)
         for i, (col, lab) in enumerate(metrics):
-            stock = vals(perrun, plat, "Stock", col) if col != "controller_cpu_pct" \
-                else vals(perrun, plat, "Stock", col)
+            # Stock baseline = the adverse (refault-dominated, scenario ==
+            # regression) Stock arm of the main bundle, matching Table 3/10.
+            stock = vals(perrun, plat, "Stock", col, scenario="regression")
             off = vals(sup, plat, "Ridge-GIR", col)
             on = vals(sup, plat, "Ridge-GIR-sup", col)
             sm = sum(stock) / len(stock) if stock else None
             om = sum(off) / len(off) if off else None
             nm = sum(on) / len(on) if on else None
-            d, dl, dh = bootstrap_diff(off, on, rng=rng)
+            d, dl, dh = supervisor_contrast_ci(off, on)
             body.append(
                 f"{short if i == 0 else ''} & {lab} & {_fmt(sm)} & {_fmt(om)} & "
                 f"{_fmt(nm)} & {_fmt(d, dl, dh)} \\\\")
@@ -522,10 +537,15 @@ def supervisor_table(perrun):
     body = "\n".join(body).rstrip("\\addlinespace\n")
     return (
         r"\begin{table}[t]\caption{RQ3 adverse-regime supervisor (measured, "
-        r"$n{=}30$). With the AdverseShutdown supervisor on (\textsf{Ridge-GIR-sup}) "
-        r"the refault-dominated regression is contained toward the Stock adverse "
-        r"baseline; brackets on $\Delta$ are 95\% bootstrap difference intervals "
-        r"(on $-$ off).}\label{tab:supervisor}\small" "\n"
+        r"$n{=}30$ per arm). The \textsf{Ridge-GIR} (supervisor off) and "
+        r"\textsf{Ridge-GIR-sup} (supervisor on) arms are the dedicated supervisor "
+        r"experiment (\texttt{adverse\_supervisor.csv}, seed~20260913), a separate "
+        r"adverse run set from the main adverse results in "
+        r"Tables~\ref{tab:ledger} and~\ref{tab:res-regression}; the Stock column "
+        r"is the adverse Stock baseline of the main bundle. With the AdverseShutdown "
+        r"supervisor on the refault-dominated regression is contained toward the "
+        r"Stock adverse baseline; brackets on $\Delta$ are 95\% bootstrap difference "
+        r"intervals (on $-$ off).}\label{tab:supervisor}\small" "\n"
         r"\setlength{\tabcolsep}{4pt}" "\n"
         r"\resizebox{\linewidth}{!}{%" "\n"
         r"\begin{tabular}{@{}llrrrl@{}}\toprule" "\n"
@@ -830,13 +850,18 @@ def fault_latency_analysis(perrun, sup):
             f_on = [float(r["fault_rate_s"]) for r in on]
             i_off = [float(r["input_p99_ms"]) for r in off]
             i_on = [float(r["input_p99_ms"]) for r in on]
-            df, dfl, dfh = bootstrap_diff(f_off, f_on, rng=rng)
-            di, dil, dih = bootstrap_diff(i_off, i_on, rng=rng)
+            # Same contrast as Table 7: use the shared canonical interval so
+            # Tables 6 and 7 carry identical 95% CIs for the same on/off pair.
+            df, dfl, dfh = supervisor_contrast_ci(f_off, f_on)
+            di, dil, dih = supervisor_contrast_ci(i_off, i_on)
             ratio = di / df
+            # Ratio interval: its own fixed stream per contrast, independent of
+            # the slope loop and of the order of tables in this script.
+            rrng = random.Random(BOOTSTRAP_SEED + 6)
             rs = []
             for _ in range(5000):
-                so = rng.choices(f_off, k=30), rng.choices(i_off, k=30)
-                sn = rng.choices(f_on, k=30), rng.choices(i_on, k=30)
+                so = rrng.choices(f_off, k=30), rrng.choices(i_off, k=30)
+                sn = rrng.choices(f_on, k=30), rrng.choices(i_on, k=30)
                 fd = _mean(sn[0]) - _mean(so[0])
                 idd = _mean(sn[1]) - _mean(so[1])
                 rs.append(idd / fd)
