@@ -1,5 +1,66 @@
 # SAGE-MM reference audit — 2026-12-31
 
+> **What this page gives you:** a one-by-one live check of all 38 entries in `paper/sagemm.bib` for the SAGE-MM manuscript — which are verified, which 4 were corrected (with evidence), and which points are left for an author decision.
+
+## At a glance
+
+| Metric | Value | Source |
+|---|---|---|
+| 📚 Bib entries checked | **38** (22 cited in the PDF + 16 uncited library entries) | §1 Audit summary |
+| ✅ Verified real, existing works | **38 / 38** | §1 |
+| ✅ OK, no change | **34** (산출) | counted from §3 rows |
+| 🛠️ Fixed | **4** entries · 9 field-level corrections · 1 DOI added | §1, §2 |
+| ❌ Nonexistent / misattributed / retracted | **0 / 0** | §1 |
+| 🔗 Undefined citations · duplicate keys | **0 · 0** | §1 |
+| ⚠️ Author-decision notes | **9** (산출) | counted from §4 list |
+
+> [!NOTE]
+> Values marked (산출) were counted directly from this file's own rows (§3 table, §4 list); every other value is quoted from §1. The audit is dated 2026-12-31.
+
+### Verification outcome by category
+
+```mermaid
+pie showData title Outcome of the 38 bib entries (counted from §3 rows)
+    "OK - all fields match" : 34
+    "FIXED in this audit" : 4
+```
+
+| Group | Entries | ✅ OK | 🛠️ Fixed | Source |
+|---|---:|---:|---:|---|
+| Cited in the rendered reference list | 22 | 18 (산출) | 4 (산출) | §3 "Cited" + "Status" columns |
+| Uncited `.bib` library entries | 16 | 16 (산출) | 0 (산출) | §3, §4 note 3 |
+| **Total** | **38** | **34** (산출) | **4** | — |
+
+### What was fixed
+
+| Entry | Cited as | Problem | Section |
+|---|---|---|---|
+| `agc2025` | [17] | wrong co-author names; missing volume/issue/pages/DOI | §2.1 |
+| `grzegorczyk2007islavista` | [8] | author order wrong; pages missing | §2.2 |
+| `gama2014drift` | [15] | page range in article-number form | §2.3 |
+| `detlefs2004g1` | [4] | co-author given name | §2.4 |
+
+### How the audit was run
+
+```mermaid
+flowchart LR
+    A["38 entries in<br/>paper/sagemm.bib"] --> B{"DOI-bearing?"}
+    B -- "28 with DOI" --> C["Crossref REST<br/>by DOI + title query"]
+    C --> D["OpenAlex by DOI<br/>incl. is_retracted"]
+    B -- "10 without DOI" --> E["Official USENIX / IEEE /<br/>publisher pages"]
+    D --> F["ACM reference strings<br/>article numbers"]
+    E --> G["Compare fields<br/>author, venue, year, pages"]
+    F --> G
+    G --> H["4 entries corrected<br/>+ bib header comment"]
+    H --> I["Rebuild with Tectonic<br/>16 pages, 22 bibitems, 0 undefined"]
+```
+
+> [!TIP]
+> The full 38-row verification table in §3 is folded — expand it, or search for the bib key.
+
+---
+
+
 Repository: `leemgs/sage-mm` (baseline commit `0d1470279761438587e3ddca48fed703bc7a1f66`)
 Manuscript: `paper/main.tex` (shared body `paper/body.tex`; bibliography `paper/sagemm.bib`,
 style `paper/IEEEtranDOI.bst`) — SAGE-MM, *Software: Practice and Experience* submission.
@@ -76,6 +137,10 @@ were left untouched (only an initial is printed).
 
 ## 3. Complete verification table (all 38 `.bib` entries)
 
+<details>
+<summary>Full verification table — all 38 .bib entries, one row per reference</summary>
+
+
 Status legend: **OK** = all fields match primary record; **FIXED** = corrected in this audit.
 "Cited" = appears in the rendered reference list (22); uncited entries remain in `.bib` only.
 
@@ -119,6 +184,9 @@ Status legend: **OK** = all fields match primary record; **FIXED** = corrected i
 | 36 | `soman2004dynamic` | Soman, Krintz, Bacon; ISMM 2004, pp. 49–60 | no | DOI 10.1145/1029873.1029880; OpenAlex W2140638092 | OK |
 | 37 | `wilson1995survey` | Wilson et al.; IWMM 1995 (LNCS), pp. 1–116 | yes [5] | DOI 10.1007/3-540-60368-9_19; OpenAlex W1899349177; Crossref pp. 1–116, Springer | OK |
 | 38 | `berger2002reconsidering` | Berger, Zorn, McKinley; OOPSLA 2002, pp. 1–12 | no | DOI 10.1145/582419.582421; OpenAlex W2038897371 | OK |
+
+</details>
+
 
 ## 4. Conflicts and author-decision notes
 
